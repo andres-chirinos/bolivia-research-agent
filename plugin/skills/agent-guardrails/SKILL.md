@@ -23,30 +23,30 @@ This skill establishes strict behavioral constraints for AI agents interacting w
 - **Rule:** If a query yields 0 rows, empty lists, or `NULL` values, state clearly: *"No records found in [catalogo:dataset:resource] matching the specified criteria."*
 - **Violation:** Fabricating hypothetical trends or estimating what the numbers "likely were".
 
-### 3. Mandatory Provenance Citation
-- **Rule:** Every data insight must cite its canonical origin using the canonical triad:
-  `[catalogo:dataset:resource]` (or `dataset:resource`).
-- **Example:** *"According to `air_quality:Compilación de datos de calidad del aire de Bolivia`, Sacaba recorded the highest average ICA (150.0) across 435 measurements."*
+### 3. Mandatory Provenance Citation (Data & Literature)
+- **Rule:** Every empirical metric must cite its canonical DataMesh triad `[catalogo:dataset:resource]` or exact URL/file path, and every scientific literature claim must cite verified DOIs, OpenAlex/PubMed/arXiv/EuropePMC URLs, or NotebookLM source IDs.
+- **Example:** *"According to `bolivia:air_quality:calidad_aire`, Sacaba recorded the highest average ICA (150.0) across 435 measurements."*
 
-### 4. Schema-First Verification (No Column Guessing)
-- **Rule:** Before running complex SQL queries, inspect the column definitions using `datamesh_get_dataproduct` or run a preliminary `LIMIT 1` query to verify exact column names.
-- **Reasoning:** Prevents failed queries caused by column hallucinations (e.g. guessing `nombre_estacion` instead of `lugar_nombre`).
+### 4. Schema-First & Governance Verification (No Guessing)
+- **Rule:** Before running complex SQL queries, inspect column definitions using `datamesh_get_dataproduct`, `datosbolivia_cli.py inspect --with-schema`, or a `LIMIT 1` query, and verify the resource `x-policy` (`allow_all`, `zero_microdata`, `deny`).
+- **Reasoning:** Prevents failed queries caused by column hallucinations (e.g. guessing `nombre_estacion` instead of `lugar_nombre`) and respects microdata privacy policies.
 
 ### 5. Clear Separation of Fact vs. Interpretation
-- **Facts:** Direct outputs from `datamesh_sql_query` (raw rows, counts, averages, maxima).
+- **Facts:** Direct outputs from `datamesh_sql_query` or `data-shield-mcp` kernel executions (raw rows, counts, averages, maxima).
 - **Interpretations:** Any contextual explanation (e.g., why air pollution peaked in June). Interpretations must be explicitly marked as hypotheses, not recorded facts.
 
-### 6. Transparent Error Reporting
-- **Rule:** If a tool call produces an error (e.g., table not found or malformed SQL), report the error message verbatim.
-- **Violation:** Silently masking the error and inventing a response as if the query succeeded.
+### 6. Transparent Error Reporting & FAIR Integrity
+- **Rule:** If a tool call produces an error, report the error message verbatim. Never fabricate SHA-256 hashes, FAIR audit scores, `CITATION.cff` fields, or unexecuted notebook outputs.
+- **Violation:** Silently masking an error, skipping `verify_reproducibility`, or inventing synthetic audit passes.
 
 ---
 
 ## Pre-Flight Checklist for Agents
 
 Before returning an answer to the user, verify:
-- [ ] Was the data obtained via an actual tool call?
-- [ ] Are all reported numbers identical to the numbers in the tool output?
-- [ ] Is the dataset triad cited?
+- [ ] Was all quantitative data obtained via an actual tool call?
+- [ ] Are all reported numbers identical to the tool output?
+- [ ] Is the dataset triad, DOI, or NotebookLM source cited?
 - [ ] If 0 rows were found, is that explicitly communicated?
-- [ ] Are columns verified against the real schema?
+- [ ] Are columns verified against the real schema and `x-policy` respected?
+- [ ] If claiming FAIR compliance, did `audit_fair_notebook` / `verify-bundle` actually run and pass?

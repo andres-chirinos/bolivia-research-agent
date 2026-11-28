@@ -1,6 +1,7 @@
+import json
+import logging
 import os
 import sys
-import logging
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -14,6 +15,16 @@ from dotenv import load_dotenv
 from mcp.server import MCPServer
 from mcp.server.mcpserver import Context
 
+from .fair import (
+    OKF_CONFORMS_TO,
+    audit_fair_notebook_dict,
+    build_research_notebook_cells,
+    export_fair_bundle_files,
+    format_fair_audit_markdown,
+    normalize_fair_metadata,
+    slugify,
+    verify_fair_bundle_dir,
+)
 from .kernel import KernelManager
 from .sanitizer import sanitize_outputs
 
@@ -129,13 +140,17 @@ def _is_plugin_or_system_dir(p: Path) -> bool:
             ".gemini/config/plugins",
             ".gemini/antigravity-cli/plugins",
             ".agents/plugins/data-shield",
+            ".agents/plugins/bolivia-research-agent",
             "plugins/data-shield",
+            "plugins/bolivia-research-agent",
             "/site-packages/",
         )):
             return True
         if (resolved / "plugin.json").exists() and (resolved / "data_shield_mcp").exists():
             return True
-        if resolved.name == "data-shield-plugin" or (resolved.name == "data-shield" and (resolved / "plugin").exists()):
+        if resolved.name in ("data-shield-plugin", "bolivia-research-agent-plugin") or (
+            resolved.name in ("data-shield", "bolivia-research-agent") and (resolved / "plugin").exists()
+        ):
             return True
     except Exception:
         pass
@@ -176,7 +191,7 @@ async def _gather_workspace_candidates(ctx: Context) -> list[tuple[Path, int]]:
     session = getattr(ctx, "session", None)
     if session and hasattr(session, "send_request") and callable(session.send_request):
         try:
-            import mcp_types as types
+            import mcp.types as types
             roots_result = await session.send_request(types.ListRootsRequest(), types.ListRootsResult)
             if roots_result and getattr(roots_result, "roots", None):
                 for r in roots_result.roots:
@@ -388,14 +403,22 @@ async def create_notebook(
     ctx: Context,
     filename: str = "analisis.ipynb",
     notebook_name: str | None = None,
-    name: str | None = None
+    name: str | None = None,
+    template: str = "blank",
+    title: str | None = None,
+    research_question: str | None = None,
+    license: str | None = None,
 ) -> str:
-    """Crea un notebook Jupyter vacío anclado al directorio notebooks/. Si ya existe, lo carga y lo define como activo.
+    """Crea un notebook Jupyter anclado al directorio notebooks/. Si ya existe, lo carga y lo define como activo.
 
     Args:
         filename: Nombre del archivo .ipynb (default: analisis.ipynb, alias: notebook_name, name)
         notebook_name: Alias opcional para filename
         name: Alias opcional para filename
+        template: Plantilla inicial al crear ('blank', 'fair_bolivia', 'imrad'; default: 'blank')
+        title: Título opcional para metadata FAIR inicial
+        research_question: Pregunta de investigación opcional para metadata FAIR inicial
+        license: Licencia SPDX opcional (default: CC-BY-4.0 cuando se usa plantilla o metadata)
     """
     state: AppState = ctx.request_context.lifespan_context
     await ensure_workspace(ctx, state)
@@ -439,7 +462,25 @@ async def create_notebook(
                 "name": "python3"
             }
         })
-        
+
+        tpl = (template or "blank").strip().lower()
+        if tpl not in ("blank", "fair_bolivia", "imrad"):
+            return f"Error: template debe ser 'blank', 'fair_bolivia' o 'imrad' (recibido: '{tpl}')."
+
+        if tpl != "blank" or any(v is not None for v in (title, research_question, license)):
+            fair_meta = normalize_fair_metadata({
+                "title": title or Path(safe_filename).stem.replace("_", " ").replace("-", " ").title(),
+                "research_question": research_question,
+                "license": license or "CC-BY-4.0",
+                "spatial": {"country": "BO"} if tpl == "fair_bolivia" else {},
+            })
+            nb.metadata["fair"] = fair_meta
+            for cell_dict in build_research_notebook_cells(tpl, fair_meta):
+                if cell_dict["cell_type"] == "markdown":
+                    nb.cells.append(nbformat.v4.new_markdown_cell(source=cell_dict["source"]))
+                else:
+                    nb.cells.append(nbformat.v4.new_code_cell(source=cell_dict["source"]))
+
         # Asegurar que el subdirectorio (ej. notebooks/) exista antes de guardar
         nb_path.parent.mkdir(parents=True, exist_ok=True)
         
@@ -447,7 +488,10 @@ async def create_notebook(
         state.notebooks[safe_relative_path] = nb
         state.active_notebook = safe_relative_path
         await state.kernel.set_cwd(nb_path.parent)
-        res = f"Notebook '{safe_relative_path}' creado y marcado como activo exitosamente."
+        res = (
+            f"Notebook '{safe_relative_path}' creado (plantilla: {tpl}, {len(nb.cells)} celdas) "
+            "y marcado como activo exitosamente."
+        )
 
     if not state.kernel.is_alive:
         env_warn = state.kernel.last_startup_error or (
@@ -731,7 +775,7 @@ async def execute_cell(
     _save_notebook(state)
 
     sanitized = sanitize_outputs(raw_outputs)
-    return f"[Celda {cell_index}] Re-ejecutada.\n{sanitized}"
+    return f"[Celda {idx}] Re-ejecutada.\n{sanitized}"
 
 
 # ──────────────────────────────────────────────
@@ -1120,18 +1164,304 @@ async def move_cell(
     return f"Celda movida del índice {src_idx} al {dst_idx}."
 
 # ──────────────────────────────────────────────
-# RESOURCE: info_mcp
+# TOOL 17: Configurar metadata FAIR / OKF v0.2
+# ──────────────────────────────────────────────
+@mcp.tool()
+async def set_fair_metadata(
+    id: str | None = None,
+    title: str | None = None,
+    description: str | None = None,
+    authors: list[str] | str | None = None,
+    license: str | None = None,
+    keywords: list[str] | str | None = None,
+    research_question: str | None = None,
+    methodology: str | None = None,
+    spatial: dict[str, Any] | str | None = None,
+    temporal: dict[str, Any] | str | None = None,
+    skos: list[str] | str | None = None,
+    sources: list[dict[str, Any] | str] | str | None = None,
+    science_skills_used: list[str] | str | None = None,
+    ctx: Context = None,
+) -> str:
+    """Registra o actualiza los metadatos FAIR y OKF/ODKF v0.2 en notebook.metadata['fair'].
+
+    Args:
+        id: Identificador slug estable del estudio
+        title: Título descriptivo de la investigación
+        description: Resumen breve del alcance y objetivos
+        authors: Lista de autores (o string separado por comas)
+        license: Licencia abierta SPDX (ej. CC-BY-4.0, MIT, CC0-1.0)
+        keywords: Palabras clave de descubrimiento
+        research_question: Pregunta de investigación explícita
+        methodology: Diseño metodológico formal
+        spatial: Cobertura espacial (ej. {'country': 'BO', 'regions': ['BO-L']})
+        temporal: Cobertura temporal (ej. {'start': '2020-01-01', 'end': '2025-12-31'})
+        skos: URIs ontológicas SKOS / Wikidata / OBO / ISO
+        sources: Lista de fuentes (tríadas DataMesh, URLs, DOIs o dicts)
+        science_skills_used: Skills de Antigravity science utilizadas
+    """
+    state: AppState = ctx.request_context.lifespan_context
+    await ensure_workspace(ctx, state)
+    try:
+        nb = _get_active_nb(state)
+    except UserToolError as e:
+        return f"Error: {str(e)}"
+
+    existing = nb.metadata.get("fair") if isinstance(nb.metadata.get("fair"), dict) else {}
+    normalized = normalize_fair_metadata(
+        {
+            "id": id,
+            "title": title,
+            "description": description,
+            "authors": authors,
+            "license": license,
+            "keywords": keywords,
+            "research_question": research_question,
+            "methodology": methodology,
+            "spatial": spatial,
+            "temporal": temporal,
+            "skos": skos,
+            "sources": sources,
+            "science_skills_used": science_skills_used,
+        },
+        existing=existing,
+    )
+    nb.metadata["fair"] = normalized
+    _save_notebook(state)
+    return (
+        f"Metadata FAIR actualizada en '{state.active_notebook}':\n"
+        f"- id: {normalized['id']}\n"
+        f"- title: {normalized['title']}\n"
+        f"- license: {normalized['license']}\n"
+        f"- keywords: {len(normalized['keywords'])} | sources: {len(normalized['sources'])} | skos: {len(normalized['skos'])}"
+    )
+
+
+# ──────────────────────────────────────────────
+# TOOL 18: Auditar cumplimiento FAIR (100 puntos)
+# ──────────────────────────────────────────────
+@mcp.tool()
+async def audit_fair_notebook(
+    output_format: str = "markdown",
+    ctx: Context = None,
+) -> str:
+    """Evalúa el notebook activo contra 14 criterios determinísticos FAIR (0-100 puntos).
+
+    Args:
+        output_format: 'markdown' (default) o 'json'
+    """
+    state: AppState = ctx.request_context.lifespan_context
+    await ensure_workspace(ctx, state)
+    try:
+        nb = _get_active_nb(state)
+    except UserToolError as e:
+        return f"Error: {str(e)}"
+
+    nb_dict = json.loads(nbformat.writes(nb))
+    report = audit_fair_notebook_dict(nb_dict, notebook_path=state.active_notebook or "")
+    if (output_format or "").strip().lower() == "json":
+        return json.dumps(report.to_dict(), indent=2, ensure_ascii=False)
+    return format_fair_audit_markdown(report)
+
+
+# ──────────────────────────────────────────────
+# TOOL 19: Exportar Bundle FAIR / ODKF v0.2
+# ──────────────────────────────────────────────
+async def _capture_kernel_env(state: AppState) -> dict[str, Any] | None:
+    if not state.kernel.is_alive:
+        return None
+    probe_code = (
+        "import json as __j, sys as __s, platform as __p, importlib.metadata as __m\n"
+        "__pkgs = {}\n"
+        "for __name in ('datamesh', 'datamesh-sdk', 'duckdb', 'pandas', 'numpy', 'scipy', 'matplotlib', 'ipympl', 'nbformat'):\n"
+        "    try:\n"
+        "        __pkgs[__name] = __m.version(__name)\n"
+        "    except Exception:\n"
+        "        pass\n"
+        "print('__FAIR_ENV__' + __j.dumps({'python': __s.version.split()[0], 'platform': __p.platform(), 'packages': __pkgs}) + '__FAIR_ENV__')\n"
+    )
+    try:
+        raw = await state.kernel.execute(probe_code, store_history=False)
+        stdout = "".join(
+            o.get("text", "") for o in raw if o.get("output_type") == "stream" and o.get("name") == "stdout"
+        )
+        if "__FAIR_ENV__" in stdout:
+            payload = stdout.split("__FAIR_ENV__")[1].split("__FAIR_ENV__")[0]
+            return json.loads(payload)
+    except Exception as exc:
+        logger.debug("No se pudo capturar entorno del kernel: %s", exc)
+    return None
+
+
+@mcp.tool()
+async def export_fair_bundle(
+    output_dir: str | None = None,
+    data_files: list[str] | None = None,
+    include_env: bool = True,
+    ctx: Context = None,
+) -> str:
+    """Exporta el notebook activo como un paquete reproducible FAIR / OKF v0.2 + Frictionless + RO-Crate + CITATION.cff.
+
+    Args:
+        output_dir: Directorio de salida dentro del workspace (default: fair_bundles/<fair_id>)
+        data_files: Lista opcional de rutas de archivos de datos locales a empaquetar con SHA-256
+        include_env: Captura versiones de Python/paquetes del kernel activo en environment.json
+    """
+    state: AppState = ctx.request_context.lifespan_context
+    await ensure_workspace(ctx, state)
+    try:
+        nb = _get_active_nb(state)
+    except UserToolError as e:
+        return f"Error: {str(e)}"
+
+    assert state.workspace_root is not None
+    nb_dict = json.loads(nbformat.writes(nb))
+    fair_id = slugify(
+        str((nb_dict.get("metadata", {}).get("fair") or {}).get("id") or Path(state.active_notebook or "analisis").stem)
+    )
+    rel_out = output_dir.strip() if (output_dir and output_dir.strip()) else f"fair_bundles/{fair_id}"
+    out_path = Path(rel_out) if os.path.isabs(rel_out) else (state.workspace_root / rel_out)
+
+    resolved_data: list[Path] = []
+    for item in data_files or []:
+        p = Path(item)
+        if not p.is_absolute():
+            candidate_ws = (state.workspace_root / p).resolve()
+            candidate_nb = (state.workspace_root / "notebooks" / p).resolve()
+            p = candidate_ws if candidate_ws.exists() else candidate_nb
+        resolved_data.append(p)
+
+    env_info = await _capture_kernel_env(state) if include_env else None
+    try:
+        result = export_fair_bundle_files(
+            nb_dict=nb_dict,
+            nb_filename=Path(state.active_notebook or "analisis.ipynb").name,
+            output_dir=out_path,
+            data_files=resolved_data,
+            environment_info=env_info,
+            workspace_root=state.workspace_root,
+        )
+        verif = verify_fair_bundle_dir(Path(result.output_dir))
+    except Exception as exc:
+        return f"Error exportando bundle FAIR: {exc}"
+
+    files_preview = ", ".join(result.files_written)
+    status = "VALIDO" if verif.valid else f"CON ERRORES ({len(verif.errors)})"
+    msg = (
+        f"Bundle FAIR exportado en '{result.output_dir}' [{status}]:\n"
+        f"- Puntaje FAIR: {result.fair_score}/100\n"
+        f"- Notebook SHA-256: {result.notebook_sha256}\n"
+        f"- Archivos generados: {files_preview}\n"
+        f"- Recursos verificados: {len(verif.verified_resources)}"
+    )
+    if verif.errors:
+        msg += "\n- Errores: " + "; ".join(verif.errors)
+    return msg
+
+
+# ──────────────────────────────────────────────
+# TOOL 20: Verificar reproducibilidad limpia (top-to-bottom)
+# ──────────────────────────────────────────────
+@mcp.tool()
+async def verify_reproducibility(ctx: Context = None) -> str:
+    """Reinicia el kernel y re-ejecuta todas las celdas de código de arriba a abajo para verificar reproducibilidad."""
+    state: AppState = ctx.request_context.lifespan_context
+    await ensure_workspace(ctx, state)
+    try:
+        nb = _get_active_nb(state)
+    except UserToolError as e:
+        return f"Error: {str(e)}"
+
+    try:
+        await state.kernel.restart()
+        if not state.kernel.is_alive:
+            err = state.kernel.last_startup_error or "El kernel no pudo reiniciarse."
+            return f"Error al reiniciar kernel para verificación: {err}"
+    except Exception as exc:
+        return f"Error al reiniciar kernel: {exc}"
+
+    passed = 0
+    failed = 0
+    details: list[str] = []
+
+    for i, cell in enumerate(nb.cells):
+        if cell.cell_type != "code":
+            continue
+        code_src = _get_cell_source(cell)
+        if not code_src.strip():
+            cell.outputs = []
+            cell.execution_count = None
+            continue
+        try:
+            raw_outputs = await state.kernel.execute(code_src)
+            cell.execution_count = state.kernel.last_execution_count
+            cell.outputs = _convert_to_nbformat_outputs(raw_outputs)
+            has_err = any(o.get("output_type") == "error" for o in raw_outputs)
+            if has_err:
+                failed += 1
+                err_txt = sanitize_outputs([o for o in raw_outputs if o.get("output_type") == "error"])
+                details.append(f"- Celda {i}: ERROR -> {err_txt.splitlines()[0] if err_txt else 'Error de ejecución'}")
+            else:
+                passed += 1
+        except Exception as exc:
+            failed += 1
+            cell.outputs = []
+            cell.execution_count = None
+            details.append(f"- Celda {i}: EXCEPCIÓN -> {exc}")
+
+    await _sync_widget_state_if_needed(state)
+    _save_notebook(state)
+
+    status = "REPRODUCIBLE (100% limpio)" if failed == 0 else f"FALLÓ ({failed} celda(s) con error)"
+    summary = (
+        f"Verificación de reproducibilidad en '{state.active_notebook}': {status}\n"
+        f"- Celdas ejecutadas con éxito: {passed}\n"
+        f"- Celdas con error: {failed}"
+    )
+    if details:
+        summary += "\n" + "\n".join(details)
+    return summary
+
+
+# ──────────────────────────────────────────────
+# RESOURCE: info_mcp & fair://schema
 # ──────────────────────────────────────────────
 @mcp.resource("info://mcp")
 def info_mcp() -> str:
     """Devuelve un texto explicativo sobre la utilidad de este servidor MCP."""
     return (
-        "El servidor data-shield-mcp es una herramienta que conecta a los LLMs con un kernel "
-        "de Jupyter Notebook en ejecución local. Su propósito principal es permitir la "
-        "ejecución persistente de código estadístico y análisis de datos en Python, al tiempo "
-        "que 'escuda' la ventana de contexto del LLM. Esto lo logra truncando DataFrames masivos "
-        "y eliminando cadenas Base64 de las gráficas antes de devolver las respuestas al LLM, "
-        "mientras guarda el notebook físico (.ipynb) de forma íntegra para la revisión visual del humano."
+        "El servidor data-shield-mcp conecta a los agentes con un kernel local de Jupyter Notebook "
+        "protegiendo la ventana de contexto (truncado de DataFrames y filtrado de gráficos Base64/widgets) "
+        "y brindando soporte nativo para flujos FAIR/OKF v0.2 (plantillas estructuradas, metadatos FAIR, "
+        "auditoría determinística 0-100, verificación de reproducibilidad y exportación a DataPackage + RO-Crate + CITATION.cff)."
+    )
+
+
+@mcp.resource("fair://schema")
+def fair_schema_resource() -> str:
+    """Describe el contrato de metadata FAIR/OKF v0.2 soportado por data-shield-mcp."""
+    return json.dumps(
+        {
+            "conforms_to": OKF_CONFORMS_TO,
+            "metadata_key": "metadata.fair",
+            "required_for_findable": ["id", "title", "description", "keywords", "research_question"],
+            "required_for_interoperable": ["sources", "skos", "spatial", "temporal"],
+            "required_for_reusable": ["license", "authors", "methodology"],
+            "templates": ["blank", "fair_bolivia", "imrad"],
+            "bundle_artifacts": [
+                "index.md",
+                "datapackage.json",
+                "datapackage.yaml",
+                "ro-crate-metadata.json",
+                "CITATION.cff",
+                "log.md",
+                "environment.json",
+                "notebooks/<notebook>.ipynb",
+                "data/<resources>",
+            ],
+        },
+        indent=2,
+        ensure_ascii=False,
     )
 
 # ──────────────────────────────────────────────

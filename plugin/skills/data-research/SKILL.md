@@ -40,12 +40,16 @@ Esta habilidad instruye al agente en procedimientos universales para explorar in
 
 ---
 
-## 3. Síntesis y Trazabilidad
+## 3. Síntesis, Trazabilidad y Ciclo de Vida FAIR
 
 1. **Documentación Clara:**
    - Explica el racional teórico de cada decisión metodológica antes de ejecutar transformaciones.
    - Presenta interpretaciones sustantivas de los resultados (no te limites a confirmar que el código corrió).
-2. **Trazabilidad y Linaje:**
-   - Documenta el origen de los datos analizados y las transformaciones aplicadas para asegurar reproducibilidad total.
-3. **Manejo de Incertidumbre:**
+   - Complementa la evidencia tabular con literatura científica y ontologías del plugin `science` (`literature-search-openalex`, `literature-search-pubmed`, `embl-ebi-ols`) y memoria persistente en `notebooklm`.
+2. **Descubrimiento Soberano y Esquemas (`datosbolivia-datamesh`):**
+   - Cuando investigues datos abiertos de Bolivia (`datosbolivia.github.io`), descubre nodos con `datamesh_discover_catalogs` / `datosbolivia_cli.py`, verifica el contrato `datapackage` y respeta `x-policy`.
+3. **Trazabilidad, Linaje y Empaquetado FAIR (`fair-research-notebooks`):**
+   - Documenta el origen de los datos analizados (tríadas canónicas, URLs, DOIs) y las transformaciones aplicadas.
+   - Al cerrar un estudio en Jupyter (`data-shield-mcp`), verifica reproducibilidad (`verify_reproducibility`), audita (`audit_fair_notebook`) y exporta el paquete OKF v0.2 + DataPackage + RO-Crate + `CITATION.cff` (`export_fair_bundle`).
+4. **Manejo de Incertidumbre:**
    - Si los datos son insuficientes, contradictorios o inconclusos, decláralo abiertamente sin forzar conclusiones.

@@ -1,30 +1,32 @@
-# Reglas de Ingeniería, Arquitectura e Investigación
+# Reglas de Investigación FAIR, Datos Bolivia e Ingeniería
 
-Este archivo de reglas rige el comportamiento técnico, metodológico y arquitectónico de la suite de agentes especializados de Antigravity.
-
----
-
-## 1. Gobernanza de Arquitectura y Dominio (Domain-Driven Design)
-
-- **Aislamiento del Núcleo:** La lógica de negocio pura y los modelos del dominio deben residir en `domain/` y ser completamente agnósticos de frameworks, bases de datos o protocolos de transporte.
-- **Entidades y Value Objects:** Modelar conceptos inmutables como Value Objects (`frozen=True` con validación interna). Asignar identidad explícita únicamente a Entidades con ciclo de vida.
-- **Registro de Decisiones (ADRs):** Cualquier cambio estructural, adición de dependencias o alteración de contratos públicos debe registrarse formalmente en un ADR documentando contexto, alternativas y compensaciones.
-- **Simplicidad (KISS / YAGNI):** Cero abstracciones especulativas. Diseñar la solución completa más simple que resuelva el problema planteado.
+Este archivo rige el comportamiento metodológico, científico y técnico de la suite `bolivia-research-agent`.
 
 ---
 
-## 2. Arquitectura Hexagonal y Principios SOLID
+## 1. Complementariedad con Antigravity `science` e Investigación Estructurada
 
-- **Inversión de Dependencias:** El dominio nunca importa adaptadores ni infraestructura. Las dependencias apuntan siempre hacia el centro (`Adapters -> UseCases -> Ports -> Domain`).
-- **Contratos de Puerto Explícitos:** Todo acceso a persistencia, almacenamiento o llamadas de red se realiza a través de puertos de salida (`ports/outbound`). Toda invocación externa llega a través de puertos de entrada (`ports/inbound`).
-- **Atomicidad y Responsabilidad Única:** Un archivo por clase o responsabilidad. Evitar archivos monolíticos.
-- **Pruebas Automatizadas:** 100% de éxito en la suite de pruebas. El código nuevo debe incluir tests herméticos con mocks adecuados para I/O.
+- **No duplicar capacidades de `science`:** Para búsquedas de literatura científica (OpenAlex, PubMed, EuropePMC, arXiv, bioRxiv), ontologías (`embl-ebi-ols`), gestión de `uv` o protocolo seguro de credenciales (`credentials`), delega siempre a las skills nativas del plugin `science`.
+- **Ciclo de vida FAIR (`fair-research-notebooks`):** Toda investigación en cuaderno sigue una estructura clara (pregunta/metodología, literatura/ontologías, verificación de esquema, análisis, limitaciones/validez) y aspira a puntaje `>= 75/100` en `audit_fair_notebook` con ejecución limpia (`verify_reproducibility`) y paquete exportado (`index.md` OKF v0.2, `datapackage.json`/`yaml` con SHA-256, `ro-crate-metadata.json`, `CITATION.cff`).
 
 ---
 
-## 3. Exploración de Datos, Veracidad y Blindaje de Tokens
+## 2. Datos Abiertos de Bolivia (`datosbolivia.github.io` y `datamesh`)
 
-- **Ubicación Exclusiva de Cuadernos:** Todo análisis interactivo en Jupyter debe residir en `notebooks/`.
-- **Uso Estricto de `data-shield-mcp`:** Jamás leer, crear ni editar archivos `.ipynb` con comandos directos de texto (`cat`, `view_file`, `write_to_file`).
-- **Fundamentación Estricta:** Responder única y exclusivamente con los números, registros y evidencias devueltos por las herramientas de consulta y ejecución. Cero invención o extrapolación ante nulos.
-- **Verificación de Esquema Previa:** No adivinar nombres de campos ni esquemas; consultar la estructura con `LIMIT 1` o metadatos antes de armar consultas complejas.
+- **Descubrimiento y Schema-First:** Consulta el catálogo vivo (`https://datosbolivia.github.io/llms.txt` / `/.well-known/datamesh.json`) e inspecciona esquemas reales (`datamesh_get_dataproduct`, `LIMIT 1`, `.info()`) antes de ejecutar consultas complejas.
+- **Gobernanza `x-policy`:** Respeta siempre `zero_microdata` (solo agregaciones SQL) y `deny`. Nunca intentes evadir controles de acceso ni consultar URLs locales privadas (SSRF).
+- **Cita Obligatoria y Veracidad:** Reporta únicamente valores observados en salidas de herramientas. Cita siempre la tríada canónica `'catalogo:dataset:recurso'`, URL o DOI. Separa explícitamente hechos observados de interpretaciones y reporta ceros, nulos o errores tal cual ocurran.
+
+---
+
+## 3. Cuadernos Reproducibles y Blindaje de Contexto (`data-shield-mcp`)
+
+- **Ubicación y Acceso Exclusivo:** Todos los `.ipynb` residen en `notebooks/` y se leen, crean o editan únicamente mediante `data-shield-mcp` (jamás con `cat`, `view_file` o `write_file`).
+- **Higiene Reproducible:** Prohibidas rutas absolutas locales (`/home/...`, `/Users/...`). Usa rutas portables (`../data/...`, HTTPS, tríadas), `%matplotlib ipympl`, semilla explícita y evaluación directa de DataFrames sin `print(df)`.
+
+---
+
+## 4. Gobernanza de Ingeniería de Software (DDD, Hexagonal y SOLID)
+
+- **Aislamiento de Dominio (`domain/`):** Lógica pura y Value Objects inmutables (`frozen=True`) agnósticos de frameworks o I/O.
+- **Inversión de Dependencias:** Flujo `Adapters -> UseCases -> Ports -> Domain` con puertos explícitos (`ports/inbound`, `ports/outbound`), atomicidad (SOLID), simplicidad pragmática (KISS/YAGNI), registro de decisiones en ADRs y 100% de éxito en pruebas automatizadas.

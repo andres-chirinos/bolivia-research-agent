@@ -1,12 +1,15 @@
 ---
 name: data-shield-skill
 description: >-
-  Instrucciones y procedimientos técnicos para crear, manipular, ejecutar e inspeccionar notebooks de Jupyter (.ipynb) a través del servidor data-shield-mcp. Enseña el uso de cada herramienta del MCP, la gestión del kernel y la protección de la ventana de contexto mediante sanitización de datos y gráficos. Usar cuando se trabaje con análisis de datos en Jupyter o se requiera interactuar con notebooks sin saturar el contexto.
+  Instrucciones y procedimientos técnicos para crear, manipular, ejecutar, auditar
+  y empaquetar bajo estándares FAIR notebooks de Jupyter (.ipynb) a través del servidor
+  data-shield-mcp (20 herramientas). Enseña el uso de cada herramienta del MCP, la gestión
+  del kernel, la protección de la ventana de contexto y la exportación OKF/DataPackage/RO-Crate.
 ---
 
 # Habilidad: data-shield-skill
 
-Esta habilidad proporciona el protocolo operativo y técnico para interactuar con notebooks de Jupyter (`.ipynb`) mediante el servidor **`data-shield-mcp`**, garantizando la ejecución en un entorno local aislado y la protección estricta de la ventana de contexto del modelo.
+Esta habilidad proporciona el protocolo operativo y técnico para interactuar con notebooks de Jupyter (`.ipynb`) mediante el servidor **`data-shield-mcp`** (20 herramientas y 2 recursos MCP), garantizando ejecución en un entorno local aislado, protección estricta de la ventana de contexto y trazabilidad FAIR.
 
 ---
 
@@ -51,13 +54,13 @@ Esta habilidad proporciona el protocolo operativo y técnico para interactuar co
 
 ---
 
-## 3. Catálogo de Herramientas MCP (`data-shield-mcp`)
+## 3. Catálogo de Herramientas MCP (`data-shield-mcp` — 20 Herramientas)
 
 ### Tabla de Referencia Rápida de Invocación
 
 | # | Herramienta | Parámetros Principales | Alias Compatibles | Ejemplo de Invocación JSON |
 | :- | :--- | :--- | :--- | :--- |
-| 1 | `create_notebook` | `filename="analisis.ipynb"` | `notebook_name`, `name` | `{"filename": "analisis.ipynb"}` o `{}` |
+| 1 | `create_notebook` | `filename="analisis.ipynb"`, `template="blank"`, `title?`, `research_question?`, `license?` | `notebook_name`, `name` | `{"filename": "estudio.ipynb", "template": "fair_bolivia", "title": "Calidad del Aire"}` |
 | 2 | `add_and_execute_cell` | `code: str` | `source`, `content` | `{"code": "import pandas as pd\ndf = pd.read_csv('../data/data.csv')\ndf"}` |
 | 3 | `edit_and_execute_cell` | `cell_index: int`, `new_code: str` | `index`, `code`, `source`, `content` | `{"cell_index": 2, "new_code": "df.describe()"}` |
 | 4 | `add_markdown_cell` | `markdown_text: str` | `text`, `content`, `source` | `{"markdown_text": "## 1. Análisis Exploratorio"}` |
@@ -73,13 +76,19 @@ Esta habilidad proporciona el protocolo operativo y técnico para interactuar co
 | 14 | `run_scratchpad_code` | `code: str` | `source`, `content` | `{"code": "df.shape"}` |
 | 15 | `restart_kernel` | *(ninguno)* | — | `{}` |
 | 16 | `interrupt_kernel` | *(ninguno)* | — | `{}` |
+| 17 | `set_fair_metadata` | `id?`, `title?`, `description?`, `authors?`, `license?`, `keywords?`, `research_question?`, `methodology?`, `spatial?`, `temporal?`, `skos?`, `sources?`, `science_skills_used?` | — | `{"title": "Estudio ICA", "license": "CC-BY-4.0", "keywords": ["bolivia", "ica"]}` |
+| 18 | `audit_fair_notebook` | `output_format="markdown"` (`"markdown"` \| `"json"`) | — | `{"output_format": "markdown"}` |
+| 19 | `export_fair_bundle` | `output_dir?`, `data_files?`, `include_env=True` | — | `{"output_dir": "fair_bundles/estudio-ica", "data_files": ["data/resumen.csv"]}` |
+| 20 | `verify_reproducibility` | *(ninguno)* | — | `{}` |
+
+Recursos MCP expuestos: `info://mcp` y `fair://schema`.
 
 > [!TIP]
 > Todas las herramientas del servidor aceptan alias semánticos y toleran argumentos adicionales sin error (`extra='ignore'`). Para llamadas sin parámetros requeridos, basta con enviar un objeto JSON vacío `{}`.
 
 ---
 
-El servidor expone estas herramientas especializadas divididas en tres categorías operativas:
+El servidor expone estas herramientas especializadas divididas en cuatro categorías operativas:
 
 ### A. Herramientas de Inspección y Exploración Invisible (Scratchpad)
 Estas herramientas permiten validar hipótesis y explorar datos sin modificar el archivo `.ipynb` ni ensuciar la narrativa final:
@@ -99,9 +108,9 @@ Estas herramientas permiten validar hipótesis y explorar datos sin modificar el
 ### B. Herramientas de Edición y Estructuración del Notebook
 Permiten construir un documento analítico reproducible y ordenado:
 
-- **`create_notebook(filename="analisis.ipynb")`**:
-  - *Cuándo usar:* Al inicio del trabajo para inicializar o activar un notebook en `notebooks/<filename>`. Si el archivo ya existe en disco, lo carga en memoria preservando sus celdas.
-  - *Parámetros:* `filename` (nombre del archivo, por defecto `analisis.ipynb`).
+- **`create_notebook(filename="analisis.ipynb", template="blank", ...)`**:
+  - *Cuándo usar:* Al inicio del trabajo para inicializar o activar un notebook en `notebooks/<filename>`. Si es nuevo, admite `template="fair_bolivia"` o `template="imrad"` para poblar la estructura FAIR inicial. Si el archivo ya existe en disco, lo carga preservando sus celdas.
+  - *Parámetros:* `filename` (por defecto `analisis.ipynb`), `template`, `title`, `research_question`, `license`.
 - **`add_and_execute_cell(code)`**:
   - *Cuándo usar:* Para agregar un bloque de código funcional al final del documento y ejecutarlo de inmediato en el kernel.
   - *Comportamiento:* Añade la celda al `.ipynb`, almacena la salida completa en el archivo en disco y devuelve el resultado sanitizado al modelo.
@@ -132,6 +141,16 @@ Permiten gestionar la estabilidad y el estado de la sesión de ejecución:
 - **`clear_all_outputs()`**:
   - *Cuándo usar:* Para limpiar todas las salidas del archivo `.ipynb` antes de una entrega final si se requiere un notebook limpio de ejecución.
 
+### D. Herramientas de Gobernanza FAIR, Reproducibilidad y Empaquetado
+- **`set_fair_metadata(...)`**:
+  - *Cuándo usar:* Para registrar `id`, `title`, `description`, `authors`, `license`, `keywords`, `research_question`, `methodology`, `spatial`, `temporal`, `skos`, `sources` y `science_skills_used` dentro de `notebook.metadata["fair"]`.
+- **`verify_reproducibility()`**:
+  - *Cuándo usar:* Antes de concluir el estudio. Reinicia el kernel y re-ejecuta todas las celdas de código en orden `0..N-1` verificando cero errores y secuencia monotónica.
+- **`audit_fair_notebook(output_format="markdown")`**:
+  - *Cuándo usar:* Para evaluar 14 controles determinísticos FAIR (`F`, `A`, `I`, `R`; 0–100 puntos) y obtener recomendaciones concretas de mejora.
+- **`export_fair_bundle(output_dir?, data_files?, include_env=True)`**:
+  - *Cuándo usar:* Para generar un paquete reproducible completo con `index.md` (OKF/ODKF v0.2), `datapackage.json`/`yaml` con hashes SHA-256, `ro-crate-metadata.json` (1.1), `CITATION.cff`, `log.md` y `environment.json`.
+
 ---
 
 ## 4. Flujo de Trabajo Técnico Recomendado
@@ -139,7 +158,7 @@ Permiten gestionar la estabilidad y el estado de la sesión de ejecución:
 Al abordar una solicitud de análisis o transformación de datos:
 
 1. **Revisión del Contexto de Datos:**
-   - Inspecciona los metadatos o esquemas existentes (ej. `contexto_datos.md`) para entender tipos y nombres de columnas antes de escribir código.
+   - Inspecciona los metadatos o esquemas existentes (ej. `contexto_datos.md` o `datamesh_get_dataproduct`) para entender tipos y nombres de columnas antes de escribir código.
 2. **Validación en Borrador (Scratchpad):**
    - Utiliza `run_scratchpad_code` para validar rutas, dimensiones (`.shape`), valores faltantes o probar transformaciones complejas.
 3. **Estructuración Narrativa (Markdown):**
@@ -150,3 +169,5 @@ Al abordar una solicitud de análisis o transformación de datos:
    - Si genera un gráfico, asegura la configuración `%matplotlib ipympl` y finaliza con `plt.show()`.
 5. **Depuración Focalizada:**
    - En caso de excepción o error, consulta el detalle usando `read_cell(cell_index)` y corrige con `edit_and_execute_cell(cell_index, nuevo_codigo)`. Evita solicitar el estado general del notebook a menos que sea indispensable.
+6. **Cierre FAIR y Reproducibilidad:**
+   - Ejecuta `verify_reproducibility()`, revisa `audit_fair_notebook()` (objetivo `>= 75/100`) y exporta mediante `export_fair_bundle()`.

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Bolivia FAIR Research Agent">
+  <rect width="128" height="128" rx="24" fill="#0B243F"/>
+  <rect x="20" y="20" width="88" height="10" rx="5" fill="#D52B1E"/>
+  <rect x="20" y="34" width="88" height="10" rx="5" fill="#F9E300"/>
+  <rect x="20" y="48" width="88" height="10" rx="5" fill="#007934"/>
+  <path d="M64 66 L94 78 V96 C94 108 80 116 64 120 C48 116 34 108 34 96 V78 Z" fill="#133B66" stroke="#7DD3FC" stroke-width="4"/>
+  <circle cx="52" cy="91" r="4.5" fill="#F9E300"/>
+  <circle cx="76" cy="91" r="4.5" fill="#F9E300"/>
+  <circle cx="64" cy="105" r="4.5" fill="#34D399"/>
+  <path d="M52 91 L76 91 L64 105 Z" fill="none" stroke="#E2E8F0" stroke-width="2.5"/>
+</svg>

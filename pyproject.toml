@@ -1,7 +1,7 @@
 [project]
 name = "data-shield-mcp"
-version = "0.1.0"
-description = "MCP Server for Jupyter Notebooks"
+version = "0.2.0"
+description = "FAIR-enabled MCP Server for reproducible Jupyter Notebooks and Bolivia open-data workflows"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
@@ -9,6 +9,11 @@ dependencies = [
     "mcp[cli]>=2.1.1",
     "nbformat>=5.11.1",
     "python-dotenv>=1.2.3",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
 ]
 
 [project.scripts]
