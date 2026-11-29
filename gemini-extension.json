@@ -1,0 +1,29 @@
+{
+  "name": "bolivia-research-agent",
+  "version": "1.3.0",
+  "description": "FAIR reproducible Jupyter notebooks (data-shield-mcp), Datos Bolivia & DataMesh federation, Quarto manuscripts with journal extensions, and adversarial scientific critic.",
+  "contextFileName": "GEMINI.md",
+  "mcpServers": {
+    "data-shield-mcp": {
+      "command": "sh",
+      "args": [
+        "${extensionPath}/plugin/scripts/run_data_shield_mcp.sh"
+      ]
+    },
+    "datamesh-mcp": {
+      "command": "sh",
+      "args": [
+        "${extensionPath}/plugin/scripts/run_datamesh_mcp.sh"
+      ],
+      "env": {
+        "DATAMESH_CATALOGS": "https://datosbolivia.github.io/llms.txt"
+      }
+    },
+    "notebooklm-mcp": {
+      "command": "sh",
+      "args": [
+        "${extensionPath}/plugin/scripts/run_notebooklm_mcp.sh"
+      ]
+    }
+  }
+}

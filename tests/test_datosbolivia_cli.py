@@ -54,6 +54,9 @@ description: Resultados oficiales y microdatos del Censo 2024
 spatial:
   country: Bolivia
 resources:
+- name: resumen_dept
+  format: csv
+  path: ./resumen_dept.csv
 - name: preresultados_zip
   path: https://example.org/preresultados_csv.zip
   mediatype: zip
@@ -91,19 +94,29 @@ class TestDatosBoliviaCli(unittest.TestCase):
         self.assertIn("poblacion", datosbolivia_cli.strip_accents("Población"))
         self.assertIn("indice", datosbolivia_cli.strip_accents("Índice"))
 
-    def test_parse_okf_markdown_and_nested_datapackage(self) -> None:
+    def test_parse_okf_markdown_and_resolved_paths(self) -> None:
         parsed = datosbolivia_cli.parse_okf_markdown(SAMPLE_INDEX_MD)
         self.assertEqual(parsed["frontmatter"]["type"], "dataset")
         self.assertEqual(parsed["frontmatter"]["contracts"][0]["path"], "./datapackage.yaml")
 
         dp = datosbolivia_cli.parse_simple_yaml(SAMPLE_DP_YAML)
-        summary = datosbolivia_cli.extract_datapackage_summary(dp)
-        self.assertEqual(len(summary["resources"]), 1)
-        res = summary["resources"][0]
-        self.assertEqual(res["name"], "preresultados")
-        self.assertEqual(res["x_policy"], "zero_microdata")
-        self.assertEqual(res["container_path"], "https://example.org/preresultados_csv.zip")
-        self.assertEqual([f["name"] for f in res["fields"]], ["CODIGO", "POB"])
+        contract_url = "https://datosbolivia.github.io/raw/nodes/censo-2024/datapackage.yaml"
+        summary = datosbolivia_cli.extract_datapackage_summary(dp, contract_url=contract_url)
+        self.assertEqual(len(summary["resources"]), 2)
+
+        rel_res = summary["resources"][0]
+        self.assertEqual(rel_res["name"], "resumen_dept")
+        self.assertEqual(
+            rel_res["resolved_path"],
+            "https://datosbolivia.github.io/raw/nodes/censo-2024/resumen_dept.csv",
+        )
+
+        zip_res = summary["resources"][1]
+        self.assertEqual(zip_res["name"], "preresultados")
+        self.assertEqual(zip_res["x_policy"], "zero_microdata")
+        self.assertEqual(zip_res["container_path"], "https://example.org/preresultados_csv.zip")
+        self.assertEqual(zip_res["resolved_path"], "https://example.org/preresultados_csv.zip")
+        self.assertEqual([f["name"] for f in zip_res["fields"]], ["CODIGO", "POB"])
 
     def test_ssrf_url_guard(self) -> None:
         self.assertEqual(

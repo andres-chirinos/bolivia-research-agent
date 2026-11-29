@@ -1,9 +1,9 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "bolivia-research-agent",
-  "displayName": "Bolivia FAIR Research & Science Companion",
-  "version": "1.2.0",
-  "description": "Complementa el plugin science de Antigravity con investigación científica reproducible, cuadernos Jupyter con blindaje de contexto y estándares FAIR/OKF v0.2 (data-shield-mcp), memoria bibliográfica en NotebookLM y acceso federado a datos abiertos de Bolivia vía datosbolivia.github.io y DataMesh.",
+  "displayName": "Bolivia FAIR Research, Quarto & Critic Suite",
+  "version": "1.3.0",
+  "description": "Complementa el plugin science de Antigravity y múltiples harnesses (Claude Code, Gemini CLI, Cursor, OpenCode, Codex) con cuadernos Jupyter FAIR verificables (data-shield-mcp), manuscritos reproducibles en Quarto con extensiones, agente Crítico Científico adversarial, memoria en NotebookLM y datos soberanos vía datosbolivia.github.io y DataMesh.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "Andrés Chirinos / Datos Bolivia",

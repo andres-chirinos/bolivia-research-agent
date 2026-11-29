@@ -1,0 +1,13 @@
+---
+description: "FAIR reproducible Jupyter research (data-shield-mcp), Datos Bolivia / DataMesh schema-first queries, adversarial scientific-critic audits, and Quarto FAIR manuscripts."
+alwaysApply: true
+---
+
+# Bolivia FAIR Research, Quarto & Critic Rules
+
+- Keep all Jupyter notebooks inside `notebooks/` and never inspect or edit raw `.ipynb` JSON with file-reading/editing tools; always use `data-shield-mcp` (`22` tools) or `fair_notebook_tools.py`.
+- Discover Bolivian open data via `https://datosbolivia.github.io/llms.txt` and verify `datapackage.yaml` schemas + `x-policy` (`allow_all` / `zero_microdata` / `deny`) before querying. For multi-angle surveys, use `fair-deep-research` (`deep_research_dossier.py`) to produce traceable dossiers (`fair_sources.json`, `references.bib`, `## Unresolved`).
+- Enforce AST-verified FAIR quality (`>= 75/100`), monotonic cell execution (`1..N`), explicit `inputs -> execution -> outputs` (`execution_manifest.json`), and zero hardcoded user paths (`/home/`, `/Users/`, `/tmp/`).
+- Require an independent pass from `scientific-critic-agent` / `critic_audit.py` before exporting final bundles or Quarto papers.
+- Scaffold scientific papers as Quarto manuscripts (`project: type: manuscript`) with verified `{{< embed >}}` links, BibTeX (`references.bib`), and optional `{ojs}` DataMesh queries.
+- Follow DDD (`domain/` pure Python), Hexagonal Architecture (`Adapters -> UseCases -> Ports -> Domain`), SOLID, and TDD.

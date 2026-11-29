@@ -35,10 +35,10 @@ Guía operativa concisa para usar Gemini Notebook / NotebookLM vía servidor MCP
 
 ---
 
-## 3. Puente con `science` y Cuadernos FAIR
+## 3. Puente con `science`, Crítico Científico y Quarto FAIR
 
-- **Ingesta desde `science`:** Tras recuperar artículos con `literature-search-openalex`, `literature-search-pubmed`, `literature-search-europepmc`, `literature-search-arxiv` o `literature-search-biorxiv`, indexa sus URLs o PDFs en NotebookLM (`source_add`) para sintetizar antecedentes y contrastarlos con datos empíricos de `datosbolivia-datamesh`.
-- **Trazabilidad en `metadata.fair`:** Registra las URLs/DOIs originales de las fuentes y notas generadas en `metadata.fair.sources` del cuaderno Jupyter (`set_fair_metadata`) antes de exportar el bundle FAIR.
+- **Ingesta desde `science`:** Tras recuperar artículos con `literature-search-openalex`, `pubmed-database`, `literature-search-europepmc`, `literature-search-arxiv` o `literature-search-biorxiv`, indexa sus URLs o PDFs en NotebookLM (`source_add`) para sintetizar antecedentes y contrastarlos con datos empíricos de `datosbolivia-datamesh`.
+- **Trazabilidad en `metadata.fair` y Quarto (`quarto-fair-papers`):** Registra las URLs/DOIs originales de las fuentes y notas generadas en `metadata.fair.sources` del cuaderno Jupyter (`set_fair_metadata`), alimenta `references.bib` del manuscrito Quarto y deja que `scientific-critic` contraste cada afirmación del reporte contra las fuentes reales.
 
 ---
 

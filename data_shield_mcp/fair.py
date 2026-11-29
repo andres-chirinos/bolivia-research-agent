@@ -6,12 +6,15 @@ run inside `data-shield-mcp` as well as standalone CLI tools and unit tests.
 
 from __future__ import annotations
 
+import ast
 import csv
 import hashlib
+import io
 import json
 import os
 import re
 import shutil
+import tokenize
 import unicodedata
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -20,6 +23,7 @@ from typing import Any
 
 OKF_CONFORMS_TO = "https://openknowledge.org/okf/v0.2"
 RO_CRATE_CONTEXT = "https://w3id.org/ro/crate/1.1/context"
+DEFAULT_AUTHOR_PLACEHOLDER = "Investigador Bolivia Research Agent"
 
 BOLIVIA_ISO_DEPARTMENTS: dict[str, str] = {
     "BO-H": "Chuquisaca",
@@ -35,12 +39,19 @@ BOLIVIA_ISO_DEPARTMENTS: dict[str, str] = {
 
 OPEN_LICENSES: tuple[str, ...] = (
     "CC-BY-4.0",
+    "CC-BY-SA-4.0",
     "CC0-1.0",
     "MIT",
     "Apache-2.0",
     "BSD-3-Clause",
+    "BSD-2-Clause",
     "ODbL-1.0",
+    "GPL-3.0",
+    "LGPL-3.0",
+    "MPL-2.0",
 )
+
+RESTRICTED_POLICIES: tuple[str, ...] = ("zero_microdata", "deny")
 
 _MEDIA_TYPES: dict[str, tuple[str, str]] = {
     ".csv": ("csv", "text/csv"),
@@ -57,14 +68,27 @@ _MEDIA_TYPES: dict[str, tuple[str, str]] = {
     ".ipynb": ("ipynb", "application/x-ipynb+json"),
 }
 
-_HARDCODED_PATH_RE = re.compile(
-    r"""(['"])(?:/home/[^/\s'"]+/|/Users/[^/\s'"]+/|[A-Za-z]:\\Users\\[^\\\s'"]+\\)"""
+_HARDCODED_PATH_STR_RE = re.compile(
+    r"^(?:/home/[^/\s]+/|/Users/[^/\s]+/|[A-Za-z]:\\Users\\[^\\\s]+\\|/tmp/)"
 )
-_TRIAD_RE = re.compile(r"""['"][a-zA-Z0-9._-]+:[a-zA-Z0-9._-]+(?::[a-zA-Z0-9._-]+)?['"]""")
+_TRIAD_3_RE = re.compile(r"^[a-zA-Z0-9._-]+:[a-zA-Z0-9._-]+:[a-zA-Z0-9._-]+$")
+_URL_RE = re.compile(r"^https?://[^\s/$.?#].[^\s]*$", re.IGNORECASE)
+_DOI_RE = re.compile(r"^10\.\d{4,9}/[-._;()/:A-Za-z0-9]+$")
 _ISO_UTC_RE = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$"
 )
-_PRINT_DF_RE = re.compile(r"\bprint\s*\(\s*(?:df|data|frame|table)\b")
+_DF_NAME_RE = re.compile(r"^(?:df|data|frame|table)(?:$|_)|_(?:df|data|frame|table)$", re.IGNORECASE)
+_ORG_AUTHOR_HINTS = (
+    "(", ")", "agent", "team", "lab", "bolivia", "instituto", "universidad",
+    "ministerio", "observatorio", "datos", "swarm", "comunidad", "grupo",
+    "project", "consortium", "foundation", "sociedad", "equipo",
+)
+_TEMPLATE_BOILERPLATE_MARKERS = (
+    "# Plantilla de descubrimiento y verificación de esquema con DataMesh SDK",
+    "## Ficha FAIR y Metodológica",
+    "Documentar amenazas a la validez interna/externa, sesgos de cobertura y limitaciones.",
+    "Run `audit_fair_notebook` and `export_fair_bundle` before sharing.",
+)
 
 
 @dataclass(frozen=True)
@@ -75,6 +99,7 @@ class FairSource:
     title: str
     url: str = ""
     triad: str = ""
+    doi: str = ""
     accessed_at: str = ""
     license: str = ""
 
@@ -150,6 +175,7 @@ class FairExportResult:
     index_path: str
     ro_crate_path: str
     citation_path: str
+    execution_manifest_path: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -161,6 +187,7 @@ class FairExportResult:
             "index_path": self.index_path,
             "ro_crate_path": self.ro_crate_path,
             "citation_path": self.citation_path,
+            "execution_manifest_path": self.execution_manifest_path,
         }
 
 
@@ -267,7 +294,11 @@ def infer_table_schema(path: Path, sample_rows: int = 100) -> dict[str, Any] | N
                 keys = list(data[0].keys())
                 fields = []
                 for key in keys:
-                    vals = [str(row.get(key, "")) for row in data[:sample_rows] if isinstance(row, dict) and row.get(key) is not None]
+                    vals = [
+                        str(row.get(key, ""))
+                        for row in data[:sample_rows]
+                        if isinstance(row, dict) and row.get(key) is not None
+                    ]
                     fields.append({"name": str(key), "type": _infer_scalar_type(vals)})
                 return {"fields": fields}
         except (OSError, json.JSONDecodeError):
@@ -362,14 +393,136 @@ def yaml_dump_simple(obj: Any, indent: int = 0) -> str:
     return f"{prefix}{_format_yaml_scalar(obj)}"
 
 
+def parse_simple_yaml(text: str) -> Any:
+    """Strict stdlib YAML parser for verifying datapackage.yaml and frontmatter."""
+    raw_lines = [ln for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+    if not raw_lines:
+        return {}
+
+    tokens: list[tuple[int, str]] = []
+    for ln in raw_lines:
+        indent = len(ln) - len(ln.lstrip(" "))
+        tokens.append((indent, ln.strip()))
+
+    def parse_scalar(s: str) -> Any:
+        s = s.strip()
+        if s in ("true", "True"):
+            return True
+        if s in ("false", "False"):
+            return False
+        if s in ("null", "None", "~", ""):
+            return None
+        if s == "{}":
+            return {}
+        if s == "[]":
+            return []
+        if s.startswith("["):
+            if not s.endswith("]"):
+                raise ValueError(f"Unclosed YAML flow sequence: {s}")
+            inner = s[1:-1].strip()
+            return [parse_scalar(part.strip()) for part in inner.split(",")] if inner else []
+        if s.startswith('"'):
+            if not s.endswith('"') or len(s) < 2:
+                raise ValueError(f"Unclosed YAML double-quoted string: {s}")
+            return json.loads(s)
+        if s.startswith("'") and s.endswith("'") and len(s) >= 2:
+            return s[1:-1]
+        if re.fullmatch(r"[-+]?\d+", s):
+            return int(s)
+        if re.fullmatch(r"[-+]?\d+\.\d+", s):
+            return float(s)
+        return s
+
+    def _is_child_block(next_idx: int, parent_indent: int) -> bool:
+        if next_idx >= len(tokens):
+            return False
+        nxt_ind, nxt_txt = tokens[next_idx]
+        if nxt_txt.startswith("- "):
+            return nxt_ind >= parent_indent
+        return nxt_ind > parent_indent
+
+    def parse_block(idx: int, min_indent: int) -> tuple[Any, int]:
+        if idx >= len(tokens):
+            return {}, idx
+        _, first_txt = tokens[idx]
+        if first_txt.startswith("- ") or first_txt == "-":
+            items: list[Any] = []
+            while idx < len(tokens):
+                ind, txt = tokens[idx]
+                if ind < min_indent or not (txt.startswith("- ") or txt == "-"):
+                    break
+                if ind > min_indent:
+                    break
+                item_body = txt[2:].strip() if txt.startswith("- ") else ""
+                idx += 1
+                if item_body == "" and idx < len(tokens) and tokens[idx][0] > ind:
+                    sub, idx = parse_block(idx, tokens[idx][0])
+                    items.append(sub)
+                elif re.match(r"^[A-Za-z0-9_@$.-]+\s*:(?:\s|$)", item_body):
+                    k, _, v = item_body.partition(":")
+                    key = str(parse_scalar(k.strip()))
+                    val = v.strip()
+                    obj: dict[str, Any] = {}
+                    if val:
+                        obj[key] = parse_scalar(val)
+                    else:
+                        if _is_child_block(idx, ind + 2):
+                            sub_val, idx = parse_block(idx, tokens[idx][0])
+                            obj[key] = sub_val
+                        else:
+                            obj[key] = None
+                    if idx < len(tokens) and tokens[idx][0] > ind and not tokens[idx][1].startswith("- "):
+                        extra, idx = parse_block(idx, tokens[idx][0])
+                        if isinstance(extra, dict):
+                            obj.update(extra)
+                    items.append(obj)
+                else:
+                    items.append(parse_scalar(item_body))
+            return items, idx
+
+        mapping: dict[str, Any] = {}
+        while idx < len(tokens):
+            ind, txt = tokens[idx]
+            if ind < min_indent or txt.startswith("- "):
+                break
+            if ":" not in txt:
+                raise ValueError(f"Invalid YAML mapping line: {txt}")
+            k, _, v = txt.partition(":")
+            key = str(parse_scalar(k.strip()))
+            val_str = v.strip()
+            idx += 1
+            if val_str:
+                mapping[key] = parse_scalar(val_str)
+            else:
+                if _is_child_block(idx, ind):
+                    sub_val, idx = parse_block(idx, tokens[idx][0])
+                    mapping[key] = sub_val
+                else:
+                    mapping[key] = None
+        return mapping, idx
+
+    parsed, _ = parse_block(0, tokens[0][0])
+    return parsed
+
+
 def _coerce_str_list(val: Any) -> list[str]:
     if val is None:
         return []
     if isinstance(val, str):
-        parts = [p.strip() for p in val.split(",") if p.strip()]
-        return parts
+        return [p.strip() for p in val.split(",") if p.strip()]
     if isinstance(val, (list, tuple, set)):
-        return [str(x).strip() for x in val if str(x).strip()]
+        out: list[str] = []
+        for x in val:
+            if isinstance(x, dict):
+                candidate = str(x.get("name") or x.get("title") or "").strip()
+                if candidate:
+                    out.append(candidate)
+                continue
+            if isinstance(x, str):
+                out.extend(p.strip() for p in x.split(",") if p.strip())
+            elif str(x).strip():
+                out.append(str(x).strip())
+        return out
     return [str(val).strip()] if str(val).strip() else []
 
 
@@ -393,24 +546,31 @@ def _normalize_sources(raw_sources: Any) -> list[dict[str, str]]:
             if not text:
                 continue
             is_url = text.startswith(("http://", "https://"))
+            is_doi = bool(_DOI_RE.match(text))
+            is_triad = bool(_TRIAD_3_RE.match(text))
             normalized.append({
                 "id": f"source-{idx}",
                 "title": text,
-                "url": text if is_url else "",
-                "triad": text if (":" in text and not is_url) else "",
+                "url": text if is_url else (f"https://doi.org/{text}" if is_doi else ""),
+                "triad": text if is_triad else "",
+                "doi": text if is_doi else "",
                 "accessed_at": now,
                 "license": "",
             })
         elif isinstance(item, dict):
             url = str(item.get("url", "") or "").strip()
             triad = str(item.get("triad", "") or "").strip()
-            title = str(item.get("title") or item.get("name") or triad or url or f"source-{idx}").strip()
+            doi = str(item.get("doi", "") or "").strip()
+            if not url and doi and _DOI_RE.match(doi):
+                url = f"https://doi.org/{doi}"
+            title = str(item.get("title") or item.get("name") or triad or url or doi or f"source-{idx}").strip()
             sid = str(item.get("id") or slugify(title) or f"source-{idx}").strip()
             normalized.append({
                 "id": sid,
                 "title": title,
                 "url": url,
                 "triad": triad,
+                "doi": doi,
                 "accessed_at": str(item.get("accessed_at") or now),
                 "license": str(item.get("license", "") or "").strip(),
             })
@@ -420,6 +580,8 @@ def _normalize_sources(raw_sources: Any) -> list[dict[str, str]]:
 def normalize_fair_metadata(
     raw: dict[str, Any] | None = None,
     existing: dict[str, Any] | None = None,
+    *,
+    preserve_timestamps: bool = False,
 ) -> dict[str, Any]:
     """Merge and normalize FAIR metadata fields into a canonical JSON-safe dict."""
     base = dict(existing or {})
@@ -430,9 +592,7 @@ def normalize_fair_metadata(
     title = str(merged.get("title") or "Investigación FAIR Reproducible").strip()
     fair_id = slugify(str(merged.get("id") or title))
     description = str(merged.get("description") or "").strip()
-    authors = _coerce_str_list(merged.get("authors"))
-    if not authors:
-        authors = ["Investigador Bolivia Research Agent"]
+    authors = _coerce_str_list(merged.get("authors")) or [DEFAULT_AUTHOR_PLACEHOLDER]
     license_id = str(merged.get("license") or "CC-BY-4.0").strip()
     keywords = _coerce_str_list(merged.get("keywords"))
     research_question = str(merged.get("research_question") or "").strip()
@@ -458,8 +618,15 @@ def normalize_fair_metadata(
     sources = _normalize_sources(merged.get("sources"))
     science_skills = _coerce_str_list(merged.get("science_skills_used"))
     conforms_to = str(merged.get("conforms_to") or OKF_CONFORMS_TO).strip()
-    created_at = str(merged.get("created_at") or now)
-    updated_at = now
+
+    existing_created = str(merged.get("created_at") or "").strip()
+    created_at = existing_created if _ISO_UTC_RE.match(existing_created) else now
+
+    existing_updated = str(merged.get("updated_at") or "").strip()
+    if preserve_timestamps and _ISO_UTC_RE.match(existing_updated):
+        updated_at = existing_updated
+    else:
+        updated_at = now
 
     return {
         "id": fair_id,
@@ -554,7 +721,7 @@ def build_research_notebook_cells(
                 (
                     "## 1. Introduction & Literature Context\n\n"
                     "- Synthesize prior evidence from Antigravity `science` literature skills "
-                    "(OpenAlex, PubMed, EuropePMC, arXiv, bioRxiv) and `notebooklm`.\n"
+                    "(OpenAlex, PubMed `pubmed-database`, EuropePMC, arXiv, bioRxiv) and `notebooklm`.\n"
                     "- Record DOIs, ontology terms (`embl-ebi-ols`), and explicit hypotheses."
                 ),
             ),
@@ -562,18 +729,16 @@ def build_research_notebook_cells(
                 "markdown",
                 (
                     "## 2. Methods & Schema Verification\n\n"
-                    "- Verify schemas before querying (`LIMIT 1`, `df.info()`, `.dtypes`).\n"
+                    "- Verify schemas before querying (`LIMIT 1`, `df.info()`, `.dtypes`, `DictReader.fieldnames`).\n"
                     "- Use portable relative paths (`../data/...`), HTTPS URIs, or DataMesh triads."
                 ),
             ),
             _make_cell(
                 "code",
                 (
-                    "# Verificación de esquema y carga reproducible\n"
-                    "# import pandas as pd\n"
-                    "# df = pd.read_parquet('../data/dataset.parquet')\n"
-                    "# df.info()\n"
-                    "'Listo para cargar datos y verificar esquemas'"
+                    "# Reemplaza con la carga y verificación real de esquema de tus datos\n"
+                    "# import pandas as pd; df = pd.read_parquet('../data/dataset.parquet'); df.info()\n"
+                    "'Pendiente de implementar carga y verificación de esquema'"
                 ),
             ),
             _make_cell(
@@ -588,13 +753,12 @@ def build_research_notebook_cells(
                 "markdown",
                 (
                     "## 4. Discussion, Threats to Validity & FAIR Export\n\n"
-                    "- Document limitations, biases, and reproducibility controls.\n"
-                    "- Run `audit_fair_notebook` and `export_fair_bundle` before sharing."
+                    "- Document limitations, biases, negative/positive controls, and reproducibility controls.\n"
+                    "- Run `scientific-critic`, `audit_fair_notebook`, `export_fair_bundle`, and `export_quarto_manuscript`."
                 ),
             ),
         ]
 
-    # Default structured Bolivian research template: fair_bolivia
     return [
         _make_cell(
             "markdown",
@@ -616,8 +780,8 @@ def build_research_notebook_cells(
             (
                 "## 1. Marco Teórico y Antecedentes (`science` + `notebooklm`)\n\n"
                 "- **Literatura científica:** Consultar literatura primaria mediante las skills de `science` "
-                "(`literature-search-openalex`, `literature-search-pubmed`, `literature-search-europepmc`, "
-                "`literature-search-arxiv`) y contrastar en memoria persistente con `notebooklm`.\n"
+                "(`literature-search-openalex`, `pubmed-database`, `literature-search-europepmc`, "
+                "`literature-search-arxiv`, `literature-search-biorxiv`) y contrastar en memoria persistente con `notebooklm`.\n"
                 "- **Anclaje semántico / ontológico:** Mapear conceptos biomédicos/ambientales con `embl-ebi-ols` "
                 "y códigos territoriales bolivianos (`ISO 3166-2:BO`, códigos INE, Wikidata SKOS)."
             ),
@@ -640,7 +804,7 @@ def build_research_notebook_cells(
                 "    catalogo = dm.discover('https://datosbolivia.github.io/llms.txt')\n"
                 "    print(f\"Nodos descubiertos en Datos Bolivia: {len(catalogo.get('entries', []))}\")\n"
                 "except ImportError:\n"
-                "    print('datamesh-sdk no instalado en este .venv; usa herramientas MCP datamesh_* o uv add.')\n"
+                "    print('datamesh-sdk no instalado en este .venv; usa herramientas MCP datamesh_* o datosbolivia_cli.py.')\n"
                 "except Exception as exc:\n"
                 "    print(f'Consulta diferida: {exc}')"
             ),
@@ -665,12 +829,153 @@ def build_research_notebook_cells(
             "markdown",
             (
                 "## 5. Síntesis, Amenazas a la Validez, Limitaciones y Empaquetado FAIR\n\n"
-                "- Documentar amenazas a la validez interna/externa, sesgos de cobertura y limitaciones.\n"
-                "- Verificar reproducibilidad de arriba a abajo (`verify_reproducibility`), auditar con "
-                "`audit_fair_notebook` y exportar el paquete ODKF v0.2 + RO-Crate + `CITATION.cff` mediante `export_fair_bundle`."
+                "- Documentar amenazas a la validez interna/externa, sesgos de cobertura, controles negativos/positivos y limitaciones.\n"
+                "- Someter a revisión del `scientific-critic`, verificar reproducibilidad (`verify_reproducibility`), "
+                "auditar (`audit_fair_notebook`), exportar paquete (`export_fair_bundle`) y manuscrito Quarto (`export_quarto_manuscript`)."
             ),
         ),
     ]
+
+
+def _strip_ipython_magics(code: str) -> str:
+    cleaned: list[str] = []
+    for line in code.splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith(("%", "!")):
+            indent = line[: len(line) - len(stripped)]
+            cleaned.append(f"{indent}# __magic__: {stripped}")
+        else:
+            cleaned.append(line)
+    return "\n".join(cleaned)
+
+
+def _extract_non_comment_code(code: str) -> str:
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(code).readline))
+        parts = [tok.string for tok in tokens if tok.type != tokenize.COMMENT]
+        return " ".join(parts)
+    except (tokenize.TokenError, IndentationError):
+        lines = [re.sub(r"#.*$", "", ln) for ln in code.splitlines()]
+        return "\n".join(lines)
+
+
+def _eval_str_concat(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _eval_str_concat(node.left)
+        right = _eval_str_concat(node.right)
+        if left is not None and right is not None:
+            return left + right
+    return None
+
+
+def _is_silent_except_handler(handler: ast.ExceptHandler) -> bool:
+    for stmt in handler.body:
+        if isinstance(stmt, ast.Pass):
+            continue
+        if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and stmt.value.value is Ellipsis:
+            continue
+        return False
+    return True
+
+
+def inspect_code_cells_ast(code_cells: list[dict[str, Any]]) -> dict[str, Any]:
+    """Run deterministic AST and token-level forensics across notebook code cells."""
+    hardcoded_paths: list[str] = []
+    print_df_calls: list[str] = []
+    silent_except_pass: list[int] = []
+    syntax_errors: list[int] = []
+    schema_evidence = False
+    repro_controls = False
+    portable_refs = False
+    open_formats = False
+
+    sql_schema_re = re.compile(r"\b(?:limit\s+[1-5]\b|describe\s+)", re.IGNORECASE)
+    portable_str_re = re.compile(r"(?:^https?://|^\.\./data/|^\./data/|^[a-zA-Z0-9._-]+:[a-zA-Z0-9._-]+:[a-zA-Z0-9._-]+$)")
+    open_fmt_re = re.compile(r"\.(?:parquet|csv|tsv|json|geojson|duckdb|sqlite|db)\b|datapackage|datamesh", re.IGNORECASE)
+
+    for idx, cell in enumerate(code_cells):
+        raw_src = cell.get("source", "")
+        src = "".join(str(x) for x in raw_src) if isinstance(raw_src, list) else str(raw_src or "")
+        if not src.strip():
+            continue
+
+        is_template_discovery = "# Plantilla de descubrimiento y verificación de esquema con DataMesh SDK" in src
+        non_comment = _extract_non_comment_code(src)
+        if not is_template_discovery:
+            if any(tok in non_comment.lower() for tok in ("seed", "sys.version", "platform.", "ipympl", "random.seed", "np.random")):
+                repro_controls = True
+        elif cell.get("execution_count") is not None:
+            # Template setup cell counts toward repro_controls only if actually executed
+            if "SEED" in non_comment or "sys.version" in non_comment:
+                repro_controls = True
+
+        if not is_template_discovery and open_fmt_re.search(non_comment):
+            open_formats = True
+
+        parsed_src = _strip_ipython_magics(src)
+        try:
+            tree = ast.parse(parsed_src)
+        except SyntaxError:
+            syntax_errors.append(idx)
+            continue
+
+        for node in ast.walk(tree):
+            concat_str = _eval_str_concat(node)
+            if concat_str is not None:
+                if _HARDCODED_PATH_STR_RE.search(concat_str):
+                    hardcoded_paths.append(f"cell[{idx}]:{concat_str[:60]}")
+                if not is_template_discovery and portable_str_re.match(concat_str.strip()):
+                    portable_refs = True
+                if open_fmt_re.search(concat_str) and not is_template_discovery:
+                    open_formats = True
+                if sql_schema_re.search(concat_str):
+                    schema_evidence = True
+
+            if isinstance(node, ast.Call):
+                func = node.func
+                if isinstance(func, ast.Name) and func.id == "print":
+                    for arg in node.args:
+                        if isinstance(arg, ast.Name) and _DF_NAME_RE.match(arg.id):
+                            print_df_calls.append(f"cell[{idx}]:print({arg.id})")
+                if isinstance(func, ast.Attribute):
+                    attr = func.attr
+                    if attr == "expanduser":
+                        hardcoded_paths.append(f"cell[{idx}]:expanduser()")
+                    elif attr == "home" and isinstance(func.value, ast.Name) and func.value.id == "Path":
+                        hardcoded_paths.append(f"cell[{idx}]:Path.home()")
+                    elif attr in ("info", "DictReader", "keys", "inspect", "get") and not is_template_discovery:
+                        if attr in ("info", "DictReader"):
+                            schema_evidence = True
+                        elif attr in ("get", "inspect") and isinstance(func.value, ast.Name) and func.value.id in ("dm", "datamesh"):
+                            schema_evidence = True
+                        elif attr == "keys":
+                            schema_evidence = True
+                elif isinstance(func, ast.Name) and func.id in ("datamesh_get_dataproduct", "DictReader"):
+                    schema_evidence = True
+
+            if isinstance(node, ast.Attribute) and node.attr in ("dtypes", "columns", "fieldnames"):
+                schema_evidence = True
+
+            if isinstance(node, ast.ExceptHandler) and _is_silent_except_handler(node):
+                if "get_ipython" not in src:
+                    silent_except_pass.append(idx)
+
+        # Also catch bare get_ipython().run_line_magic('matplotlib', 'ipympl') when executed
+        if "%matplotlib" in src and cell.get("execution_count") is not None:
+            repro_controls = True
+
+    return {
+        "hardcoded_paths": hardcoded_paths,
+        "print_df_calls": print_df_calls,
+        "silent_except_pass": silent_except_pass,
+        "syntax_errors": syntax_errors,
+        "schema_evidence": schema_evidence,
+        "repro_controls": repro_controls,
+        "portable_refs": portable_refs,
+        "open_formats": open_formats,
+    }
 
 
 def _extract_notebook_texts(nb_dict: dict[str, Any]) -> tuple[list[str], list[str], list[dict[str, Any]]]:
@@ -679,27 +984,87 @@ def _extract_notebook_texts(nb_dict: dict[str, Any]) -> tuple[list[str], list[st
     code_cells: list[dict[str, Any]] = []
     for cell in nb_dict.get("cells", []):
         src = cell.get("source", "")
-        if isinstance(src, list):
-            src = "".join(str(x) for x in src)
-        else:
-            src = str(src or "")
+        src_str = "".join(str(x) for x in src) if isinstance(src, list) else str(src or "")
         ctype = cell.get("cell_type")
         if ctype == "markdown":
-            md_texts.append(src)
+            md_texts.append(src_str)
         elif ctype == "code":
-            code_texts.append(src)
+            code_texts.append(src_str)
             code_cells.append(cell)
     return md_texts, code_texts, code_cells
 
 
+def _is_valid_spatial(spatial: Any) -> tuple[bool, bool]:
+    """Return (has_valid_spatial_coverage, has_iso_bolivia_regions)."""
+    if not isinstance(spatial, dict) or not spatial:
+        return False, False
+    country = str(spatial.get("country", "") or "").strip()
+    regions = spatial.get("regions")
+    bbox = spatial.get("bbox")
+    has_iso_bo = False
+    if isinstance(regions, list) and regions:
+        cleaned = [str(r).strip() for r in regions if str(r).strip()]
+        if country.upper() == "BO":
+            has_iso_bo = all(r in BOLIVIA_ISO_DEPARTMENTS for r in cleaned)
+            return has_iso_bo, has_iso_bo
+        return len(cleaned) > 0, False
+    if isinstance(bbox, list) and len(bbox) == 4 and all(isinstance(x, (int, float)) for x in bbox):
+        return True, False
+    return False, False
+
+
+def _is_valid_temporal(temporal: Any) -> bool:
+    if not isinstance(temporal, dict) or not temporal:
+        return False
+    return any(bool(str(temporal.get(k, "") or "").strip()) for k in ("start", "end", "period"))
+
+
+def _is_valid_skos_uri(uri: str) -> bool:
+    u = uri.strip()
+    return u.startswith(("http://", "https://", "wd:Q", "obo:", "skos:", "schema:"))
+
+
+def _has_verifiable_source(sources: Any) -> bool:
+    if not isinstance(sources, list):
+        return False
+    for s in sources:
+        if not isinstance(s, dict):
+            continue
+        url = str(s.get("url", "") or "").strip()
+        triad = str(s.get("triad", "") or "").strip()
+        doi = str(s.get("doi", "") or "").strip()
+        if _URL_RE.match(url) or _TRIAD_3_RE.match(triad) or _DOI_RE.match(doi):
+            return True
+    return False
+
+
+def _strip_boilerplate_md(md_texts: list[str]) -> str:
+    kept_lines: list[str] = []
+    for block in md_texts:
+        for line in block.splitlines():
+            if any(marker in line for marker in _TEMPLATE_BOILERPLATE_MARKERS):
+                continue
+            if line.strip().startswith("- Documentar amenazas a la validez") or line.strip().startswith(
+                "- Someter a revisión del `scientific-critic`"
+            ):
+                continue
+            kept_lines.append(line)
+    return "\n".join(kept_lines)
+
+
 def audit_fair_notebook_dict(nb_dict: dict[str, Any], notebook_path: str = "") -> FairAuditReport:
-    """Evaluate a notebook dict against 14 deterministic FAIR checks (100 points total)."""
+    """Evaluate a notebook dict against 14 hardened, anti-gaming FAIR checks (100 points)."""
     metadata = nb_dict.get("metadata") or {}
     raw_fair = metadata.get("fair") if isinstance(metadata.get("fair"), dict) else {}
-    md_texts, code_texts, code_cells = _extract_notebook_texts(nb_dict)
+    md_texts, _, code_cells = _extract_notebook_texts(nb_dict)
     all_md = "\n".join(md_texts)
-    all_code = "\n".join(code_texts)
-    all_text = all_md + "\n" + all_code
+    non_boilerplate_md = _strip_boilerplate_md(md_texts)
+
+    ast_info = inspect_code_cells_ast(code_cells)
+    non_empty_code_cells = [
+        c for c in code_cells
+        if ("".join(c.get("source", [])) if isinstance(c.get("source"), list) else str(c.get("source") or "")).strip()
+    ]
 
     checks: list[FairCheckResult] = []
     recommendations: list[str] = []
@@ -721,144 +1086,160 @@ def audit_fair_notebook_dict(nb_dict: dict[str, Any], notebook_path: str = "") -
             recommendations.append(f"[{code}] {rec}")
 
     # --- F: Findable (25 pts) ---
-    has_f1 = all(bool(str(raw_fair.get(k, "")).strip()) for k in ("id", "title", "description"))
+    fid = str(raw_fair.get("id", "")).strip()
+    ftitle = str(raw_fair.get("title", "")).strip()
+    fdesc = str(raw_fair.get("description", "")).strip()
+    has_f1 = bool(fid) and len(ftitle) >= 5 and len(fdesc) >= 20 and "por definir" not in fdesc.lower()
     add_check(
-        "F1", "F", "Metadata identity (id, title, description)", has_f1, 8,
-        "metadata.fair contains id, title, description" if has_f1 else "Missing id, title, or description in metadata.fair",
-        "Set metadata.fair id, title, and description via set_fair_metadata.",
+        "F1", "F", "Metadata identity (id, title>=5, description>=20)", has_f1, 8,
+        "metadata.fair contains substantive id, title, description" if has_f1 else "Missing or trivial id/title/description in metadata.fair",
+        "Set descriptive metadata.fair id, title (>=5 chars), and description (>=20 chars) via set_fair_metadata.",
     )
 
     kws = _coerce_str_list(raw_fair.get("keywords"))
-    has_rq_or_meth = bool(str(raw_fair.get("research_question", "")).strip() or str(raw_fair.get("methodology", "")).strip())
+    rq = str(raw_fair.get("research_question", "")).strip()
+    meth = str(raw_fair.get("methodology", "")).strip()
+    has_rq_or_meth = (len(rq) >= 12 and "por definir" not in rq.lower()) or (len(meth) >= 12 and "por definir" not in meth.lower())
     has_f2 = len(kws) >= 2 and has_rq_or_meth
     add_check(
         "F2", "F", "Discovery keywords (>=2) & research framing", has_f2, 6,
         f"{len(kws)} keywords, research framing={'yes' if has_rq_or_meth else 'no'}",
-        "Add at least 2 keywords and research_question/methodology in metadata.fair.",
+        "Add at least 2 keywords and substantive research_question/methodology in metadata.fair.",
     )
 
-    has_spatial_temporal = bool(raw_fair.get("spatial")) or bool(raw_fair.get("temporal"))
-    has_skos = len(_coerce_str_list(raw_fair.get("skos"))) > 0
-    has_f3 = has_spatial_temporal or has_skos
+    valid_spatial, has_iso_bo = _is_valid_spatial(raw_fair.get("spatial"))
+    valid_temporal = _is_valid_temporal(raw_fair.get("temporal"))
+    valid_skos = [s for s in _coerce_str_list(raw_fair.get("skos")) if _is_valid_skos_uri(s)]
+    has_f3 = valid_spatial or valid_temporal or len(valid_skos) > 0
     add_check(
-        "F3", "F", "Spatial/temporal coverage or SKOS anchors", has_f3, 6,
-        "Spatial/temporal or SKOS metadata present" if has_f3 else "No spatial, temporal, or SKOS metadata declared",
-        "Declare spatial (e.g. country='BO'), temporal, or skos semantic URIs.",
+        "F3", "F", "Validated spatial/temporal coverage or SKOS URIs", has_f3, 6,
+        f"spatial={valid_spatial}, temporal={valid_temporal}, skos={len(valid_skos)}",
+        "Declare validated spatial (regions/bbox), temporal, or valid SKOS/Wikidata/OBO URIs.",
     )
 
     has_h1 = bool(re.search(r"^#\s+\S+", all_md, flags=re.MULTILINE))
     h2_count = len(re.findall(r"^##\s+\S+", all_md, flags=re.MULTILINE))
-    has_f4 = has_h1 and h2_count >= 2
+    has_real_md_content = len(non_boilerplate_md.strip()) >= 120 and "## Ficha FAIR y Metodológica" not in non_boilerplate_md or (
+        has_h1 and h2_count >= 2 and len([ln for ln in non_boilerplate_md.splitlines() if ln.strip() and not ln.startswith("#")]) >= 3
+    )
+    # Require that at least 2 non-empty lines exist beyond template boilerplate if template headers are present
+    has_f4 = has_h1 and h2_count >= 2 and has_real_md_content
     add_check(
-        "F4", "F", "Structured Markdown headings (H1 + >=2 H2 sections)", has_f4, 5,
-        f"H1={'yes' if has_h1 else 'no'}, H2 sections={h2_count}",
-        "Add a top-level '# Title' and at least two '##' Markdown sections.",
+        "F4", "F", "Structured Markdown headings (H1 + >=2 H2) with real prose", has_f4, 5,
+        f"H1={'yes' if has_h1 else 'no'}, H2={h2_count}, substantive_md={'yes' if has_real_md_content else 'no'}",
+        "Include a top-level '# Title', >=2 '##' sections, and original analytical prose (not empty template boilerplate).",
     )
 
     # --- A: Accessible (25 pts) ---
-    hardcoded_matches = _HARDCODED_PATH_RE.findall(all_code)
-    has_a1 = len(hardcoded_matches) == 0
+    has_a1 = len(ast_info["hardcoded_paths"]) == 0
     add_check(
-        "A1", "A", "Zero hardcoded user/home filesystem paths in code", has_a1, 10,
-        "No hardcoded user paths found" if has_a1 else "Detected hardcoded /home/, /Users/, or C:\\Users\\ path",
-        "Replace absolute user paths in code cells with relative '../data/' paths, HTTPS URLs, or DataMesh triads.",
+        "A1", "A", "Zero hardcoded user/home/tmp paths (AST verified)", has_a1, 10,
+        "No hardcoded local/user/tmp paths detected" if has_a1 else f"Non-portable path(s): {', '.join(ast_info['hardcoded_paths'][:3])}",
+        "Replace /home/, /Users/, C:\\Users\\, /tmp/, expanduser(), and Path.home() with '../data/', HTTPS URLs, or DataMesh triads.",
     )
 
-    has_portable_ref = bool(
-        _TRIAD_RE.search(all_code)
-        or "https://" in all_code
-        or "http://" in all_code
-        or "../data/" in all_code
-        or "./" in all_code
-        or raw_fair.get("sources")
-    )
+    sources = raw_fair.get("sources")
+    has_source_locator = _has_verifiable_source(sources)
+    has_a2 = ast_info["portable_refs"] or has_source_locator
     add_check(
-        "A2", "A", "Portable data access references (triads, HTTPS, relative)", has_portable_ref, 8,
-        "Portable data access references detected" if has_portable_ref else "No DataMesh triad, HTTPS URL, or relative data path detected",
-        "Reference inputs using DataMesh triads ('catalogo:dataset:recurso'), HTTPS URLs, or relative '../data/' paths.",
+        "A2", "A", "Portable verifiable data references (triads, HTTPS, ../data/)", has_a2, 8,
+        "Portable verifiable references detected" if has_a2 else "No valid 3-part DataMesh triad, HTTPS URL, DOI, or '../data/' reference",
+        "Reference inputs via '../data/...', HTTPS URLs, or verifiable DataMesh triads in code or metadata.fair.sources.",
     )
 
-    open_fmt_tokens = ("parquet", "csv", "tsv", "json", "geojson", "duckdb", "sqlite", "datapackage", "datamesh")
-    has_a3 = any(tok in all_text.lower() for tok in open_fmt_tokens)
+    open_fmt_tokens = ("parquet", "csv", "tsv", "json", "geojson", "duckdb", "sqlite", "datapackage")
+    sources_text = json.dumps(sources or [], ensure_ascii=False).lower()
+    has_a3 = ast_info["open_formats"] or any(tok in sources_text for tok in open_fmt_tokens)
     add_check(
-        "A3", "A", "Open, non-proprietary data formats referenced", has_a3, 7,
-        "Open format tokens found" if has_a3 else "No open formats (Parquet, CSV, JSON, DuckDB, DataPackage) referenced",
-        "Use and document open formats such as Parquet, CSV, JSON, GeoJSON, or DuckDB/DataMesh.",
+        "A3", "A", "Open, non-proprietary data formats referenced in code/sources", has_a3, 7,
+        "Open format evidence detected" if has_a3 else "No open formats (Parquet, CSV, JSON, GeoJSON, DuckDB) in non-boilerplate code/sources",
+        "Use open formats (Parquet, CSV, JSON, GeoJSON, DuckDB) in code cells or declared sources.",
     )
 
     # --- I: Interoperable (25 pts) ---
-    sources = raw_fair.get("sources") if isinstance(raw_fair.get("sources"), list) else []
-    has_source_ref = any(
-        isinstance(s, dict) and (s.get("url") or s.get("triad") or s.get("title"))
-        for s in sources
-    )
+    has_i1 = has_source_locator
     add_check(
-        "I1", "I", "Structured provenance sources declared", has_source_ref, 9,
-        f"{len(sources)} source(s) declared" if has_source_ref else "metadata.fair.sources is empty",
-        "Register dataset triads, URLs, or DOIs in metadata.fair.sources.",
+        "I1", "I", "Verifiable provenance sources (URL, DOI, or DataMesh triad)", has_i1, 9,
+        f"{len(sources) if isinstance(sources, list) else 0} source(s) with valid locator" if has_i1 else "metadata.fair.sources lacks valid URL, DOI, or 3-part triad",
+        "Register at least one verifiable url (http/https), doi (10.xxxx/...), or 3-part triad (cat:ds:res) in metadata.fair.sources.",
     )
 
-    onto_tokens = ("wd:q", "wikidata.org", "schema.org", "purl.obolibrary.org", "bo-", "skos", "okf")
-    has_i2 = has_skos or any(tok in all_text.lower() for tok in onto_tokens) or str(raw_fair.get("conforms_to", "")).startswith("http")
+    has_i2 = len(valid_skos) > 0 or has_iso_bo
     add_check(
-        "I2", "I", "Semantic/ontological interoperability (SKOS/Wikidata/ISO-BO/OKF)", has_i2, 8,
-        "Semantic anchors or OKF conformance detected" if has_i2 else "No ontological anchors (SKOS, Wikidata, ISO 3166-2:BO, OBO) found",
-        "Add SKOS/Wikidata/OBO URIs or ISO 3166-2:BO codes in metadata.fair.skos or notebook cells.",
+        "I2", "I", "Explicit semantic/ontological anchors (SKOS/Wikidata/OBO/ISO-BO)", has_i2, 8,
+        f"skos_uris={len(valid_skos)}, iso_bo={has_iso_bo}",
+        "Declare valid Wikidata/OBO/SKOS URIs in metadata.fair.skos or valid ISO 3166-2:BO codes in metadata.fair.spatial.regions.",
     )
 
-    schema_tokens = (".info(", ".dtypes", ".columns", "limit 1", "limit 5", "describe ", "datamesh_get_dataproduct", "dm.get(", "dm.inspect")
     nbformat_ok = int(nb_dict.get("nbformat", 4) or 0) >= 4
-    has_schema_check = any(tok in all_code.lower() for tok in schema_tokens)
-    has_i3 = nbformat_ok and has_schema_check
+    has_i3 = nbformat_ok and ast_info["schema_evidence"]
     add_check(
-        "I3", "I", "Schema-first inspection and valid nbformat>=4", has_i3, 8,
-        f"nbformat={nb_dict.get('nbformat', 4)}, schema_check={'yes' if has_schema_check else 'no'}",
-        "Include explicit schema inspection (.info(), .dtypes, .columns, LIMIT 1, or dm.get()) in code cells.",
+        "I3", "I", "Non-comment schema inspection (AST/SQL) and valid nbformat>=4", has_i3, 8,
+        f"nbformat={nb_dict.get('nbformat', 4)}, schema_evidence={'yes' if ast_info['schema_evidence'] else 'no'}",
+        "Inspect schema in executable code (.info(), .dtypes, .columns, DictReader.fieldnames, LIMIT 1, or dm.get()).",
     )
 
     # --- R: Reusable (25 pts) ---
     lic = str(raw_fair.get("license", "")).strip()
-    authors = _coerce_str_list(raw_fair.get("authors"))
-    has_r1 = bool(lic) and len(authors) > 0
+    authors = [a for a in _coerce_str_list(raw_fair.get("authors")) if a != DEFAULT_AUTHOR_PLACEHOLDER]
+    has_r1 = (lic in OPEN_LICENSES) and len(authors) > 0
     add_check(
-        "R1", "R", "Explicit open license and authorship metadata", has_r1, 7,
-        f"license='{lic}', authors={len(authors)}" if has_r1 else "Missing license or authors in metadata.fair",
-        "Set explicit license (e.g. CC-BY-4.0) and authors in metadata.fair.",
+        "R1", "R", "Approved SPDX open license and explicit non-placeholder authorship", has_r1, 7,
+        f"license='{lic}' (open={lic in OPEN_LICENSES}), authors={len(authors)}",
+        f"Use an approved open license ({', '.join(OPEN_LICENSES[:5])}...) and specify explicit author(s).",
     )
 
     exec_counts: list[int] = []
+    unexecuted_code_cells = 0
     error_cells = 0
-    for cell in code_cells:
+    for cell in non_empty_code_cells:
         ec = cell.get("execution_count")
-        if isinstance(ec, int):
+        if isinstance(ec, int) and ec > 0:
             exec_counts.append(ec)
+        else:
+            unexecuted_code_cells += 1
         for out in cell.get("outputs", []):
             if isinstance(out, dict) and out.get("output_type") == "error":
                 error_cells += 1
-    monotonic_exec = len(exec_counts) > 0 and exec_counts == sorted(exec_counts) and len(set(exec_counts)) == len(exec_counts)
-    has_r2 = len(code_cells) > 0 and error_cells == 0 and monotonic_exec
+
+    monotonic_exec = (
+        len(non_empty_code_cells) > 0
+        and unexecuted_code_cells == 0
+        and exec_counts == sorted(exec_counts)
+        and len(set(exec_counts)) == len(exec_counts)
+    )
+    has_r2 = (
+        monotonic_exec
+        and error_cells == 0
+        and len(ast_info["silent_except_pass"]) == 0
+        and len(ast_info["syntax_errors"]) == 0
+    )
     add_check(
-        "R2", "R", "Clean monotonic execution with zero errors", has_r2, 7,
-        f"code_cells={len(code_cells)}, executed={len(exec_counts)}, errors={error_cells}, monotonic={monotonic_exec}",
-        "Re-run notebook cleanly top-to-bottom (verify_reproducibility) with zero error cells.",
+        "R2", "R", "Complete monotonic execution, zero errors, zero silent except:pass", has_r2, 7,
+        (
+            f"code_cells={len(non_empty_code_cells)}, executed={len(exec_counts)}, "
+            f"unexecuted={unexecuted_code_cells}, errors={error_cells}, silent_except={len(ast_info['silent_except_pass'])}"
+        ),
+        "Execute ALL non-empty code cells monotonically (1..N) with zero error outputs and no silent except:pass handlers.",
     )
 
-    has_repro_practice = (
-        ("seed" in all_code.lower() or "ipympl" in all_code.lower() or "sys.version" in all_code.lower())
-        and not bool(_PRINT_DF_RE.search(all_code))
-    )
+    has_r3 = ast_info["repro_controls"] and len(ast_info["print_df_calls"]) == 0 and len(exec_counts) > 0
     add_check(
-        "R3", "R", "Reproducibility practices (seed/versions/ipympl, no print(df))", has_repro_practice, 6,
-        "Reproducibility controls present and clean output hygiene" if has_repro_practice else "Missing seed/version/ipympl setup or unsafe print(df) call detected",
-        "Log random SEED and Python/package versions (or %matplotlib ipympl) and avoid print(df).",
+        "R3", "R", "Executable reproducibility controls (seed/versions/ipympl, no print(df*))", has_r3, 6,
+        f"repro_controls={ast_info['repro_controls']}, print_df_calls={len(ast_info['print_df_calls'])}, executed={len(exec_counts)}",
+        "Execute reproducibility controls (SEED/sys.version/%matplotlib ipympl) and avoid print(df*).",
     )
 
-    limit_tokens = ("limitaci", "limitation", "validez", "validity", "interpretaci", "interpretation", "sesgo", "bias", "incertidumbre", "uncertainty")
-    has_r4 = any(tok in all_md.lower() for tok in limit_tokens)
+    limit_tokens = ("limitaci", "limitation", "validez", "validity", "interpretaci", "interpretation", "sesgo", "bias", "incertidumbre", "uncertainty", "control")
+    limit_hits = [
+        ln for ln in non_boilerplate_md.splitlines()
+        if any(tok in ln.lower() for tok in limit_tokens) and len(ln.strip()) >= 20
+    ]
+    has_r4 = len(limit_hits) >= 1
     add_check(
-        "R4", "R", "Interpretation, limitations, or validity threats documented", has_r4, 5,
-        "Limitations/validity/interpretation narrative found" if has_r4 else "Missing Markdown discussion of limitations, validity threats, or interpretation",
-        "Add a Markdown section documenting interpretation, data limitations, or threats to validity.",
+        "R4", "R", "Substantive interpretation, controls, or validity threats documented", has_r4, 5,
+        f"substantive_validity_lines={len(limit_hits)}",
+        "Write substantive Markdown sentences (>=20 chars) discussing interpretation, controls, or threats to validity.",
     )
 
     pillar_scores = {"F": 0, "A": 0, "I": 0, "R": 0}
@@ -873,7 +1254,13 @@ def audit_fair_notebook_dict(nb_dict: dict[str, Any], notebook_path: str = "") -
         pillar_scores=pillar_scores,
         checks=tuple(checks),
         recommendations=tuple(recommendations),
-        is_fair=total >= 75 and error_cells == 0,
+        is_fair=(
+            total >= 75
+            and error_cells == 0
+            and unexecuted_code_cells == 0
+            and len(ast_info["silent_except_pass"]) == 0
+            and len(ast_info["syntax_errors"]) == 0
+        ),
     )
 
 
@@ -903,6 +1290,16 @@ def format_fair_audit_markdown(report: FairAuditReport) -> str:
     return "\n".join(lines)
 
 
+def _format_cff_author(author: str) -> dict[str, str]:
+    lower = author.lower()
+    if any(hint in lower for hint in _ORG_AUTHOR_HINTS):
+        return {"name": author}
+    parts = author.split()
+    if len(parts) >= 2:
+        return {"given-names": " ".join(parts[:-1]), "family-names": parts[-1]}
+    return {"name": author}
+
+
 def _validate_within_root(path: Path, workspace_root: Path | None) -> Path:
     resolved = path.resolve()
     if workspace_root is not None:
@@ -916,19 +1313,37 @@ def _validate_within_root(path: Path, workspace_root: Path | None) -> Path:
     return resolved
 
 
+def _lookup_policy(file_path: Path, resource_policies: dict[str, str] | None) -> str:
+    if not resource_policies:
+        return "allow_all"
+    for key in (str(file_path), file_path.name, file_path.stem):
+        if key in resource_policies:
+            return str(resource_policies[key]).strip().lower()
+    return "allow_all"
+
+
 def export_fair_bundle_files(
     nb_dict: dict[str, Any],
     nb_filename: str,
     output_dir: Path,
     data_files: list[Path] | None = None,
+    input_files: list[Path] | None = None,
+    output_files: list[Path] | None = None,
+    resource_policies: dict[str, str] | None = None,
+    falsification_report: dict[str, Any] | None = None,
     environment_info: dict[str, Any] | None = None,
     workspace_root: Path | None = None,
+    generated_by: str = "process:bolivia-research-agent/data-shield-mcp",
 ) -> FairExportResult:
-    """Export an OKF/ODKF v0.2 + Frictionless + RO-Crate 1.1 + CITATION.cff FAIR bundle."""
+    """Export an OKF/ODKF v0.2 + Frictionless + RO-Crate 1.1 + CITATION.cff + Execution Manifest bundle."""
     out_root = _validate_within_root(output_dir, workspace_root)
     nb_copy = json.loads(json.dumps(nb_dict))
-    meta = normalize_fair_metadata(nb_copy.get("metadata", {}).get("fair"), existing={"title": Path(nb_filename).stem})
-    nb_copy.setdefault("metadata", {})["fair"] = meta
+    raw_fair = nb_copy.get("metadata", {}).get("fair")
+    if isinstance(raw_fair, dict) and raw_fair:
+        meta = normalize_fair_metadata(raw_fair, preserve_timestamps=True)
+    else:
+        meta = normalize_fair_metadata({"title": Path(nb_filename).stem})
+        nb_copy.setdefault("metadata", {})["fair"] = meta
 
     audit = audit_fair_notebook_dict(nb_copy, notebook_path=nb_filename)
 
@@ -960,45 +1375,168 @@ def export_fair_bundle_files(
         }
     ]
 
-    for src_file in data_files or []:
+    seen_data_names: set[str] = set()
+    manifest_inputs: list[dict[str, Any]] = [
+        {
+            "id": s.get("id", ""),
+            "title": s.get("title", ""),
+            "triad": s.get("triad", ""),
+            "url": s.get("url", ""),
+            "doi": s.get("doi", ""),
+            "kind": "remote_source",
+        }
+        for s in meta["sources"]
+    ]
+    manifest_outputs: list[dict[str, Any]] = []
+
+    def package_local_file(src_file: Path, role: str) -> None:
         src_resolved = _validate_within_root(src_file, workspace_root)
         if not src_resolved.exists() or not src_resolved.is_file():
             raise FileNotFoundError(f"Data file not found: {src_file}")
+        policy = _lookup_policy(src_resolved, resource_policies)
+        fmt, mtype = _MEDIA_TYPES.get(
+            src_resolved.suffix.lower(),
+            (src_resolved.suffix.lstrip(".") or "bin", "application/octet-stream"),
+        )
+        src_hash = sha256_file(src_resolved)
+        src_bytes = src_resolved.stat().st_size
+        inferred = infer_table_schema(src_resolved)
+
+        if policy in RESTRICTED_POLICIES:
+            # Governance protection: do not copy raw restricted microdata into public bundle
+            entry = {
+                "name": src_resolved.name,
+                "role": role,
+                "x-policy": policy,
+                "bundled": False,
+                "reason": "Raw microdata withheld per x-policy governance; aggregate outputs or metadata only.",
+                "sha256": src_hash,
+                "bytes": src_bytes,
+                "format": fmt,
+                **({"schema": inferred} if inferred else {}),
+            }
+            if role == "input":
+                manifest_inputs.append(entry)
+            else:
+                manifest_outputs.append(entry)
+            return
+
+        if src_resolved.name in seen_data_names:
+            return
+        seen_data_names.add(src_resolved.name)
+
         dest_file = data_dir / src_resolved.name
         if src_resolved != dest_file:
             shutil.copy2(src_resolved, dest_file)
-        fmt, mtype = _MEDIA_TYPES.get(dest_file.suffix.lower(), (dest_file.suffix.lstrip(".") or "bin", "application/octet-stream"))
+        dest_hash = sha256_file(dest_file)
+        dest_bytes = dest_file.stat().st_size
+
         res_entry: dict[str, Any] = {
             "name": slugify(dest_file.stem),
             "path": f"data/{dest_file.name}",
             "format": fmt,
             "mediatype": mtype,
-            "bytes": dest_file.stat().st_size,
-            "hash": sha256_file(dest_file),
-            "x-policy": "allow_all",
+            "bytes": dest_bytes,
+            "hash": dest_hash,
+            "x-policy": policy,
         }
-        inferred = infer_table_schema(dest_file)
         if inferred:
             res_entry["schema"] = inferred
         resources.append(res_entry)
         written.append(dest_file)
 
+        manifest_item = {
+            "path": f"data/{dest_file.name}",
+            "role": role,
+            "format": fmt,
+            "bytes": dest_bytes,
+            "sha256": dest_hash,
+            "x-policy": policy,
+            "bundled": True,
+        }
+        if role == "input":
+            manifest_inputs.append(manifest_item)
+        else:
+            manifest_outputs.append(manifest_item)
+
+    for f in input_files or []:
+        package_local_file(f, "input")
+    for f in output_files or []:
+        package_local_file(f, "output")
+    for f in data_files or []:
+        package_local_file(f, "output")
+
     if environment_info is not None:
         env_dest = out_root / "environment.json"
         env_dest.write_text(json.dumps(environment_info, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         written.append(env_dest)
-        resources.append(
-            {
-                "name": "runtime_environment",
-                "path": "environment.json",
-                "format": "json",
-                "mediatype": "application/json",
-                "bytes": env_dest.stat().st_size,
-                "hash": sha256_file(env_dest),
-                "description": "Captured Python and library versions",
-                "x-policy": "allow_all",
-            }
-        )
+        resources.append({
+            "name": "runtime_environment",
+            "path": "environment.json",
+            "format": "json",
+            "mediatype": "application/json",
+            "bytes": env_dest.stat().st_size,
+            "hash": sha256_file(env_dest),
+            "description": "Captured Python and library versions",
+            "x-policy": "allow_all",
+        })
+
+    # Write verifiable execution_manifest.json BEFORE datapackage so it is hashed & tracked too
+    _, _, code_cells = _extract_notebook_texts(nb_copy)
+    ast_info = inspect_code_cells_ast(code_cells)
+    non_empty_code = [
+        c for c in code_cells
+        if ("".join(c.get("source", [])) if isinstance(c.get("source"), list) else str(c.get("source") or "")).strip()
+    ]
+    exec_counts = [c.get("execution_count") for c in non_empty_code if isinstance(c.get("execution_count"), int)]
+    error_count = sum(
+        1
+        for c in non_empty_code
+        for o in c.get("outputs", [])
+        if isinstance(o, dict) and o.get("output_type") == "error"
+    )
+    execution_manifest = {
+        "schema_version": "1.0",
+        "generated_by": generated_by,
+        "generated_at": utc_now_iso(),
+        "notebook": {
+            "path": f"notebooks/{safe_nb_name}",
+            "sha256": nb_hash,
+            "bytes": nb_dest.stat().st_size,
+            "code_cells": len(non_empty_code),
+            "executed_cells": len(exec_counts),
+            "monotonic_execution": (
+                len(non_empty_code) > 0
+                and len(exec_counts) == len(non_empty_code)
+                and exec_counts == sorted(exec_counts)
+                and len(set(exec_counts)) == len(exec_counts)
+            ),
+            "error_cells": error_count,
+            "silent_except_pass": len(ast_info["silent_except_pass"]),
+        },
+        "inputs": manifest_inputs,
+        "outputs": manifest_outputs,
+        "fair_audit": {
+            "score": audit.score,
+            "max_score": audit.max_score,
+            "pillar_scores": audit.pillar_scores,
+            "is_fair": audit.is_fair,
+        },
+        **({"falsification": falsification_report} if falsification_report else {}),
+    }
+    manifest_path = out_root / "execution_manifest.json"
+    manifest_path.write_text(json.dumps(execution_manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    written.append(manifest_path)
+    resources.append({
+        "name": "execution_manifest",
+        "path": "execution_manifest.json",
+        "format": "json",
+        "mediatype": "application/json",
+        "bytes": manifest_path.stat().st_size,
+        "hash": sha256_file(manifest_path),
+        "description": "Verifiable inputs -> notebook execution -> outputs cryptographic manifest",
+        "x-policy": "allow_all",
+    })
 
     datapackage = {
         "$schema": "https://datapackage.org/profiles/2.0/datapackage.json",
@@ -1011,9 +1549,9 @@ def export_fair_bundle_files(
         "keywords": meta["keywords"],
         "contributors": [{"title": a, "roles": ["author"]} for a in meta["authors"]],
         "sources": [
-            {"title": s.get("title", ""), "path": s.get("url") or s.get("triad") or ""}
+            {"title": s.get("title", ""), "path": s.get("url") or s.get("triad") or s.get("doi") or ""}
             for s in meta["sources"]
-            if s.get("title") or s.get("url") or s.get("triad")
+            if s.get("title") or s.get("url") or s.get("triad") or s.get("doi")
         ],
         "spatial": meta["spatial"] or {"country": "BO"},
         "temporal": meta["temporal"],
@@ -1028,9 +1566,10 @@ def export_fair_bundle_files(
     dp_yaml_path.write_text(yaml_dump_simple(datapackage) + "\n", encoding="utf-8")
     written.append(dp_yaml_path)
 
-    # OKF / ODKF v0.2 index.md
     lineage_sources = [
-        {"url": s["url"], "title": s["title"]} if s.get("url") else {"triad": s.get("triad", ""), "title": s["title"]}
+        {"url": s["url"], "title": s["title"]}
+        if s.get("url")
+        else {"triad": s.get("triad", ""), "title": s["title"]}
         for s in meta["sources"]
     ]
     index_frontmatter: dict[str, Any] = {
@@ -1052,11 +1591,12 @@ def export_fair_bundle_files(
                 "title": s["title"],
                 **({"url": s["url"]} if s.get("url") else {}),
                 **({"triad": s["triad"]} if s.get("triad") else {}),
+                **({"doi": s["doi"]} if s.get("doi") else {}),
                 "last_modified": s.get("accessed_at") or meta["updated_at"],
             }
             for s in meta["sources"]
         ],
-        "generated": {"by": "process:bolivia-research-agent/data-shield-mcp", "at": meta["updated_at"]},
+        "generated": {"by": generated_by, "at": meta["updated_at"]},
         "lineage": {
             "source": lineage_sources,
             "transformations": [
@@ -1084,6 +1624,7 @@ def export_fair_bundle_files(
         "",
         "## Artefactos y Contratos",
         f"- Notebook principal: [`notebooks/{safe_nb_name}`](./notebooks/{safe_nb_name}) (`{nb_hash}`)",
+        "- Manifiesto de ejecución verificable: [`execution_manifest.json`](./execution_manifest.json)",
         "- Contrato Frictionless: [`datapackage.yaml`](./datapackage.yaml) | [`datapackage.json`](./datapackage.json)",
         "- Empaquetado RO-Crate 1.1: [`ro-crate-metadata.json`](./ro-crate-metadata.json)",
         "- Citación estándar: [`CITATION.cff`](./CITATION.cff)",
@@ -1101,7 +1642,6 @@ def export_fair_bundle_files(
     )
     written.append(index_path)
 
-    # RO-Crate 1.1 metadata
     has_part = [{"@id": r["path"]} for r in resources]
     ro_graph: list[dict[str, Any]] = [
         {
@@ -1137,15 +1677,18 @@ def export_fair_bundle_files(
     ro_crate_path.write_text(json.dumps(ro_crate, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     written.append(ro_crate_path)
 
-    # CITATION.cff 1.2.0
-    cff_authors = []
-    for author in meta["authors"]:
-        parts = author.split()
-        if len(parts) >= 2:
-            cff_authors.append({"given-names": " ".join(parts[:-1]), "family-names": parts[-1]})
-        else:
-            cff_authors.append({"name": author})
-    citation_data = {
+    cff_authors = [_format_cff_author(a) for a in meta["authors"]]
+    cff_refs = [
+        {
+            "type": "data",
+            "title": s["title"],
+            **({"url": s["url"]} if s.get("url") else {}),
+            **({"doi": s["doi"]} if s.get("doi") else {}),
+        }
+        for s in meta["sources"]
+        if s.get("url") or s.get("doi")
+    ]
+    citation_data: dict[str, Any] = {
         "cff-version": "1.2.0",
         "title": meta["title"],
         "message": "If you use this research notebook bundle, please cite it using these metadata.",
@@ -1155,11 +1698,12 @@ def export_fair_bundle_files(
         "license": meta["license"],
         "keywords": meta["keywords"] or ["fair", "bolivia", "datamesh"],
     }
+    if cff_refs:
+        citation_data["references"] = cff_refs
     citation_path = out_root / "CITATION.cff"
     citation_path.write_text(yaml_dump_simple(citation_data) + "\n", encoding="utf-8")
     written.append(citation_path)
 
-    # OKF log.md (newest-first)
     today = meta["updated_at"][:10]
     new_entry = (
         f"## {today}: Exported FAIR bundle `{meta['id']}` (score {audit.score}/100)\n\n"
@@ -1183,6 +1727,7 @@ def export_fair_bundle_files(
         index_path=str(index_path),
         ro_crate_path=str(ro_crate_path),
         citation_path=str(citation_path),
+        execution_manifest_path=str(manifest_path),
     )
 
 
@@ -1197,7 +1742,7 @@ def _extract_frontmatter_text(md_text: str) -> str | None:
 
 
 def verify_fair_bundle_dir(bundle_dir: Path) -> BundleVerificationReport:
-    """Verify structural, metadata, and SHA-256 integrity of a FAIR/ODKF v0.2 bundle."""
+    """Verify structural, metadata, cross-manifest parity, and SHA-256 integrity of a FAIR bundle."""
     bdir = bundle_dir.resolve()
     checks: list[str] = []
     errors: list[str] = []
@@ -1212,7 +1757,8 @@ def verify_fair_bundle_dir(bundle_dir: Path) -> BundleVerificationReport:
         else:
             errors.append(f"Missing required bundle file: {fname}")
 
-    # Validate index.md OKF frontmatter & ISO 8601 UTC timestamps
+    # 1. index.md frontmatter + UTC timestamps + lineage hash + fair_score consistency
+    index_fm: dict[str, Any] = {}
     index_path = bdir / "index.md"
     if index_path.exists():
         fm = _extract_frontmatter_text(index_path.read_text(encoding="utf-8"))
@@ -1226,9 +1772,16 @@ def verify_fair_bundle_dir(bundle_dir: Path) -> BundleVerificationReport:
             for ts in ts_matches:
                 if not _ISO_UTC_RE.match(ts):
                     errors.append(f"Non-UTC or invalid ISO 8601 timestamp in index.md: '{ts}'")
+            try:
+                parsed_fm = parse_simple_yaml(fm)
+                if isinstance(parsed_fm, dict):
+                    index_fm = parsed_fm
+            except ValueError as exc:
+                errors.append(f"Invalid YAML in index.md frontmatter: {exc}")
             checks.append("index.md:frontmatter:checked")
 
-    # Validate datapackage.json and verify SHA-256 of every declared resource
+    # 2. datapackage.json SHA-256 and byte-size checks
+    dp_json_hashes: dict[str, tuple[str, int | None]] = {}
     dp_path = bdir / "datapackage.json"
     if dp_path.exists():
         try:
@@ -1238,8 +1791,9 @@ def verify_fair_bundle_dir(bundle_dir: Path) -> BundleVerificationReport:
                 errors.append("datapackage.json declares no resources.")
             else:
                 for res in res_list:
-                    rel = res.get("path", "")
-                    declared_hash = res.get("hash", "")
+                    rel = str(res.get("path", "") or "")
+                    declared_hash = str(res.get("hash", "") or "")
+                    declared_bytes = res.get("bytes")
                     res_path = (bdir / rel).resolve()
                     try:
                         res_path.relative_to(bdir)
@@ -1249,12 +1803,15 @@ def verify_fair_bundle_dir(bundle_dir: Path) -> BundleVerificationReport:
                     if not res_path.exists():
                         errors.append(f"Declared resource missing on disk: {rel}")
                         continue
+                    if declared_bytes is not None and res_path.stat().st_size != declared_bytes:
+                        errors.append(
+                            f"Byte size mismatch in datapackage.json for {rel}: expected {declared_bytes}, got {res_path.stat().st_size}"
+                        )
                     if declared_hash:
                         actual_hash = sha256_file(res_path)
+                        dp_json_hashes[rel] = (actual_hash, declared_bytes)
                         if actual_hash != declared_hash:
-                            errors.append(
-                                f"SHA-256 mismatch for {rel}: expected {declared_hash}, got {actual_hash}"
-                            )
+                            errors.append(f"SHA-256 mismatch for {rel}: expected {declared_hash}, got {actual_hash}")
                         else:
                             verified_resources.append(f"{rel} ({actual_hash})")
                     else:
@@ -1263,7 +1820,31 @@ def verify_fair_bundle_dir(bundle_dir: Path) -> BundleVerificationReport:
         except json.JSONDecodeError as exc:
             errors.append(f"Invalid JSON in datapackage.json: {exc}")
 
-    # Validate ro-crate-metadata.json
+    # 3. datapackage.yaml syntax & parity verification (closes Tamper D)
+    dp_yaml_path = bdir / "datapackage.yaml"
+    if dp_yaml_path.exists():
+        try:
+            dp_y = parse_simple_yaml(dp_yaml_path.read_text(encoding="utf-8"))
+            if not isinstance(dp_y, dict) or not isinstance(dp_y.get("resources"), list):
+                errors.append("datapackage.yaml missing resources list.")
+            else:
+                yaml_map = {
+                    str(r.get("path", "")): str(r.get("hash", ""))
+                    for r in dp_y["resources"]
+                    if isinstance(r, dict)
+                }
+                for rel, (actual_hash, _) in dp_json_hashes.items():
+                    if rel not in yaml_map:
+                        errors.append(f"datapackage.yaml missing resource declared in datapackage.json: {rel}")
+                    elif yaml_map[rel] != actual_hash:
+                        errors.append(
+                            f"datapackage.yaml SHA-256 mismatch for {rel}: expected {actual_hash}, got {yaml_map[rel]}"
+                        )
+                checks.append("datapackage.yaml:parity:checked")
+        except ValueError as exc:
+            errors.append(f"Invalid YAML syntax in datapackage.yaml: {exc}")
+
+    # 4. ro-crate-metadata.json File sha256 & contentSize verification (closes Tamper D)
     ro_path = bdir / "ro-crate-metadata.json"
     if ro_path.exists():
         try:
@@ -1273,11 +1854,91 @@ def verify_fair_bundle_dir(bundle_dir: Path) -> BundleVerificationReport:
             if "@context" not in ro or "./" not in ids or "ro-crate-metadata.json" not in ids:
                 errors.append("ro-crate-metadata.json missing required @context, './', or descriptor entry.")
             else:
+                for node in graph:
+                    if not isinstance(node, dict) or node.get("@type") != "File":
+                        continue
+                    rel = str(node.get("@id", "") or "")
+                    fpath = (bdir / rel).resolve()
+                    try:
+                        fpath.relative_to(bdir)
+                    except ValueError:
+                        errors.append(f"RO-Crate File path escapes bundle root: {rel}")
+                        continue
+                    if not fpath.exists():
+                        errors.append(f"RO-Crate File missing on disk: {rel}")
+                        continue
+                    expected_hex = str(node.get("sha256", "") or "")
+                    actual_hex = sha256_file(fpath).removeprefix("sha256:")
+                    if not expected_hex or expected_hex != actual_hex:
+                        errors.append(
+                            f"RO-Crate SHA-256 mismatch for {rel}: expected {expected_hex or '<empty>'}, got {actual_hex}"
+                        )
+                    if "contentSize" in node and fpath.stat().st_size != node["contentSize"]:
+                        errors.append(
+                            f"RO-Crate contentSize mismatch for {rel}: expected {node['contentSize']}, got {fpath.stat().st_size}"
+                        )
                 checks.append("ro-crate-metadata.json:OK")
         except json.JSONDecodeError as exc:
             errors.append(f"Invalid JSON in ro-crate-metadata.json: {exc}")
 
-    # Validate CITATION.cff
+    # 5. Cross-check index.md notebook hash & fair_score + execution_manifest.json
+    lineage = index_fm.get("lineage") if isinstance(index_fm.get("lineage"), dict) else {}
+    transforms = lineage.get("transformations") if isinstance(lineage.get("transformations"), list) else []
+    for tr in transforms:
+        if not isinstance(tr, dict):
+            continue
+        nb_rel = str(tr.get("tool", "") or "")
+        tr_hash = str(tr.get("hash", "") or "")
+        if nb_rel:
+            nb_file = (bdir / nb_rel).resolve()
+            if not nb_file.exists():
+                errors.append(f"index.md lineage notebook missing on disk: {nb_rel}")
+            else:
+                actual_nb_hash = sha256_file(nb_file)
+                if tr_hash and tr_hash != actual_nb_hash:
+                    errors.append(
+                        f"index.md lineage SHA-256 mismatch for {nb_rel}: expected {tr_hash}, got {actual_nb_hash}"
+                    )
+                if "fair_score" in index_fm:
+                    try:
+                        nb_loaded = json.loads(nb_file.read_text(encoding="utf-8"))
+                        reaudit = audit_fair_notebook_dict(nb_loaded, notebook_path=nb_rel)
+                        if int(index_fm["fair_score"]) != reaudit.score:
+                            errors.append(
+                                f"index.md fair_score ({index_fm['fair_score']}) disagrees with notebook re-audit ({reaudit.score})"
+                            )
+                    except Exception as exc:
+                        errors.append(f"Unable to re-audit packaged notebook {nb_rel}: {exc}")
+
+    exec_manifest_path = bdir / "execution_manifest.json"
+    if exec_manifest_path.exists():
+        try:
+            em = json.loads(exec_manifest_path.read_text(encoding="utf-8"))
+            nb_em = em.get("notebook", {})
+            nb_rel = str(nb_em.get("path", "") or "")
+            if nb_rel:
+                nb_file = (bdir / nb_rel).resolve()
+                if not nb_file.exists():
+                    errors.append(f"execution_manifest.json notebook missing: {nb_rel}")
+                elif nb_em.get("sha256") != sha256_file(nb_file):
+                    errors.append(f"execution_manifest.json notebook SHA-256 mismatch for {nb_rel}")
+            for group_name in ("inputs", "outputs"):
+                for item in em.get(group_name, []):
+                    if not isinstance(item, dict) or not item.get("bundled"):
+                        continue
+                    rel = str(item.get("path", "") or "")
+                    fpath = (bdir / rel).resolve()
+                    if not fpath.exists():
+                        errors.append(f"execution_manifest.json {group_name} missing: {rel}")
+                    elif item.get("sha256") != sha256_file(fpath):
+                        errors.append(f"execution_manifest.json SHA-256 mismatch for {rel}")
+            checks.append("execution_manifest.json:OK")
+        except json.JSONDecodeError as exc:
+            errors.append(f"Invalid JSON in execution_manifest.json: {exc}")
+    else:
+        warnings.append("execution_manifest.json not present (legacy bundle).")
+
+    # 6. Validate CITATION.cff & log.md
     cit_path = bdir / "CITATION.cff"
     if cit_path.exists():
         cit_text = cit_path.read_text(encoding="utf-8")
@@ -1286,7 +1947,6 @@ def verify_fair_bundle_dir(bundle_dir: Path) -> BundleVerificationReport:
                 errors.append(f"CITATION.cff missing '{key[:-1]}'.")
         checks.append("CITATION.cff:checked")
 
-    # Validate log.md newest-first heading
     log_path = bdir / "log.md"
     if log_path.exists():
         log_text = log_path.read_text(encoding="utf-8")

@@ -1,12 +1,6 @@
 ---
 name: research-methodology
 description: You must use this when matching research questions to appropriate designs, sampling strategies, or validity controls — or when a research problem is stuck and needs creative reframing (cross-domain analogies, first-principles deconstruction).
-tools:
-  - WebSearch
-  - WebFetch
-  - Read
-  - Grep
-  - Glob
 ---
 
 <role>

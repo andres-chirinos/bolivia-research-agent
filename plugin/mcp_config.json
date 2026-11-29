@@ -66,6 +66,12 @@
         },
         "verify_reproducibility": {
           "eager": true
+        },
+        "inspect_notebook_for_critic": {
+          "eager": true
+        },
+        "export_quarto_manuscript": {
+          "eager": true
         }
       }
     },

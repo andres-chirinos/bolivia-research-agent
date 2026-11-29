@@ -1,50 +1,56 @@
-# `bolivia-research-agent` — Complemento FAIR, `datosbolivia.github.io` y `datamesh` para Antigravity `science`
+# `bolivia-research-agent` — Complemento FAIR, DataMesh, Quarto y Crítico Científico Multi-Herramienta
 
-Suite modular de **agentes, skills, herramientas CLI y servidores MCP** para **Antigravity** diseñada para **complementar el plugin oficial `science`** (literatura académica, ontologías biomédicas, quimioinformática y genómica) con:
+Suite modular de **agentes, skills, herramientas CLI cero-dependencias y servidores MCP** compatible con **Antigravity**, **Claude Code**, **Gemini CLI**, **Cursor**, **OpenCode** y **Codex CLI**, diseñada para **complementar el plugin oficial `science`** (literatura académica, ontologías biomédicas, quimioinformática y genómica) con:
 
-1. **Investigación estructurada y reproducible en Jupyter Notebooks (`data-shield-mcp`, 20 herramientas):** Protección estricta de la ventana de contexto (truncado de DataFrames, gráficos interactivos `%matplotlib ipympl` y scratchpad invisible) junto con plantillas FAIR (`fair_bolivia`, `imrad`), verificación limpia de arriba a abajo, auditoría determinística de 100 puntos y exportación criptográfica.
-2. **Acceso federado a datos soberanos de Bolivia (`datosbolivia.github.io` + `datamesh`):** Descubrimiento vía `/.well-known/datamesh.json` y `/llms.txt` (27 nodos federados: Censo 2024, SNIS, BCB, INE, ASFI, MEFP/SIGEP, ANH/YPFB, CNDC, SENAMHI, Red MoniCA, sismos, geodatos, elecciones, comercio exterior y mercado P2P), consultas DuckDB SQL con tríadas canónicas y respeto a políticas `x-policy`.
-3. **Salidas científicas FAIR y OKF/ODKF v0.2:** Generación y verificación de paquetes autocontenidos con `index.md` (OKF v0.2), `datapackage.json` / `datapackage.yaml` (Frictionless con hashes SHA-256 y Table Schema inferido), `ro-crate-metadata.json` (RO-Crate 1.1), `CITATION.cff`, `log.md` y `environment.json`.
-4. **Memoria bibliográfica externa (`notebooklm`):** Organización e interrogación persistente de literatura científica recuperada con las skills de `science`.
-5. **Ingeniería de Software (DDD, Arquitectura Hexagonal, SOLID y TDD):** Agentes y habilidades preservadas para llevar hallazgos analíticos a software de producción robusto.
+1. **Investigación verificable y reproducible en Jupyter Notebooks (`data-shield-mcp`, 22 herramientas):** Protección estricta de la ventana de contexto (`ipympl`, truncado de DataFrames, scratchpad invisible) junto con plantillas FAIR (`fair_bolivia`, `imrad`), auditoría AST anti-gaming (`0–100`), verificación limpia `1..N`, preservación bit-a-bit del `.ipynb` y manifiesto explícito **`inputs -> ejecución -> outputs`** (`execution_manifest.json`).
+2. **Acceso federado a datos soberanos de Bolivia (`datosbolivia.github.io` + `datamesh`):** Descubrimiento vía `/.well-known/datamesh.json` y `/llms.txt`, inspección de contratos `datapackage.yaml`/`json` con resolución de `resolved_path`, consultas DuckDB SQL con tríadas canónicas y cumplimiento estricto de `x-policy` (`allow_all` / `zero_microdata` / `deny`).
+3. **Manuscritos científicos reproducibles con Quarto (`quarto-fair-papers`):** Generación y verificación de proyectos Quarto (`project: type: manuscript`) sobre los cuadernos ejecutados, con extensiones académicas (`arxiv`, `joss`, `plos`, `elsevier`, `springer`), transclusión verificable `{{< embed >}}`, bloques interactivos `{ojs}` de DataMesh y `references.bib`.
+4. **Agente Crítico Científico Adversarial (`scientific-critic-agent` + `scientific-critic`):** Revisión adversa independiente en solo lectura (`inspect_notebook_for_critic`, `critic_audit.py` y cálculo secuencial POPPER Vovk–Wang `evalue-check`) para detectar fuga de datos, rutas locales, trucos anti-auditoría, citas huérfanas o drift SHA-256 antes de publicar.
+5. **Salidas científicas FAIR y OKF/ODKF v0.2:** Paquetes autocontenidos con `index.md` (OKF v0.2), `datapackage.json`/`yaml` (SHA-256 + Table Schema + `x-policy`), `execution_manifest.json`, `ro-crate-metadata.json` (1.1), `CITATION.cff` (1.2.0), `log.md` y `environment.json`.
+6. **Memoria bibliográfica externa (`notebooklm`) e Ingeniería de Software (DDD, Hexagonal, SOLID, TDD).**
 
 ---
 
 ## 1. Complementariedad con Antigravity `science`
 
-`bolivia-research-agent` **no duplica** las 48 habilidades del plugin `science`; las integra en un flujo de investigación de extremo a extremo:
+`bolivia-research-agent` **no duplica** las 48 habilidades del plugin `science`; las integra en un flujo científico verificable:
 
 | Etapa | Antigravity `science` | `bolivia-research-agent` |
 | :--- | :--- | :--- |
-| **Literatura y Ontologías** | `literature-search-openalex`, `literature-search-pubmed`, `literature-search-europepmc`, `literature-search-arxiv`, `literature-search-biorxiv`, `embl-ebi-ols` | `notebooklm` (memoria persistente), `research-methodology`, `agent-guardrails` |
+| **Literatura y Deep Research** | `literature-search-openalex`, `pubmed-database`, `literature-search-europepmc`, `literature-search-arxiv`, `literature-search-biorxiv`, `embl-ebi-ols` | `fair-deep-research` (pistas paralelas acotadas + `deep_research_dossier.py`), `notebooklm` (memoria persistente), `research-methodology`, `agent-guardrails` |
 | **Datos Empíricos de Bolivia** | — | `datosbolivia-datamesh` (`datamesh-mcp`, SDK/CLI y `datosbolivia_cli.py` cero-dependencias) |
 | **Análisis Reproducible** | `uv`, `credentials`, dominios científicos (`rdkit-general`, `pubchem-database`, etc.) | `data-shield-mcp` + `data-shield-skill` (notebooks aislados en `notebooks/`) |
-| **Resultados FAIR** | — | `fair-research-notebooks` + `okf-knowledge-base` (auditoría 0–100, OKF v0.2, DataPackage, RO-Crate 1.1, `CITATION.cff`, SHA-256) |
+| **Validación Adversa** | — | `scientific-critic-agent` + `scientific-critic` (`critic_audit.py`, `evalue-check`) |
+| **Resultados FAIR y Papers** | — | `fair-research-notebooks`, `okf-knowledge-base`, `quarto-fair-papers` (OKF v0.2, RO-Crate 1.1, `execution_manifest.json`, Quarto `type: manuscript`) |
 
 ---
 
-## 2. Catálogo de Agentes Especializados
+## 2. Catálogo de Agentes Especializados (`plugin/agents/`, 6 Agentes)
 
 | Agente | Rol | Skills Principales |
 | :--- | :--- | :--- |
-| **`bolivia-research-agent`** | Investigador Senior de Datos y Ciencia FAIR | `fair-research-notebooks`, `datosbolivia-datamesh`, `data-shield-skill`, `data-research`, `notebooklm`, `research-methodology`, `agent-guardrails`, `okf-knowledge-base` |
-| **`data-shield-agent`** | Científico de Datos Senior y Estadística Matemática | `fair-research-notebooks`, `datosbolivia-datamesh`, `data-shield-skill`, `data-research`, `notebooklm`, `research-methodology`, `agent-guardrails`, `okf-knowledge-base` |
-| **`software-architect-agent`** | Arquitectura de Software (DDD, ADRs, Calidad) | `domain-driven-design`, `documentation-and-adrs`, `keep-it-simple`, `python-code-style`, `technical-reference-comments`, `research-methodology`, `agent-guardrails` |
-| **`hexagonal-implementer-agent`** *(y alias `software-engineer-agent`)* | Ingeniería Hexagonal, SOLID, TDD y Seguridad | `hexagonal-architecture`, `python-testing-patterns`, `python-code-style`, `security-review`, `python-performance-optimization`, `keep-it-simple`, `data-shield-skill` |
+| **`bolivia-research-agent`** | Investigador Senior de Datos y Ciencia FAIR | `fair-research-notebooks`, `quarto-fair-papers`, `scientific-critic`, `datosbolivia-datamesh`, `data-shield-skill`, `notebooklm`, `okf-knowledge-base` |
+| **`data-shield-agent`** | Científico de Datos Senior y Estadística Matemática | `fair-research-notebooks`, `quarto-fair-papers`, `scientific-critic`, `datosbolivia-datamesh`, `data-shield-skill`, `data-research`, `agent-guardrails` |
+| **`scientific-critic-agent`** | Auditor Científico Adversarial Independiente *(solo lectura)* | `scientific-critic`, `research-methodology`, `agent-guardrails`, `fair-research-notebooks`, `quarto-fair-papers`, `datosbolivia-datamesh`, `data-shield-skill` |
+| **`software-architect-agent`** | Arquitectura de Software (DDD, ADRs, Calidad) | `domain-driven-design`, `documentation-and-adrs`, `keep-it-simple`, `python-code-style`, `technical-reference-comments`, `agent-guardrails` |
+| **`hexagonal-implementer-agent`** *(y alias `software-engineer-agent`)* | Ingeniería Hexagonal, SOLID, TDD y Seguridad | `hexagonal-architecture`, `python-testing-patterns`, `python-code-style`, `security-review`, `python-performance-optimization`, `data-shield-skill` |
 
 ---
 
-## 3. Catálogo de Habilidades (`plugin/skills/`, 17 Skills)
+## 3. Catálogo de Habilidades (`plugin/skills/`, 20 Skills)
 
-### Investigación Científica, Datos Bolivia y FAIR (8)
+### Investigación Científica, Deep Research, Datos Bolivia, Crítico, Quarto y FAIR (11)
+- **`fair-deep-research`**: Orquestación de investigación profunda multi-pista (inspirada en `google-gemini/demolab`, Apache-2.0) integrada a DataMesh, `science`, NotebookLM y Crítico Científico; incluye CLI pure-stdlib [`deep_research_dossier.py`](plugin/skills/fair-deep-research/scripts/deep_research_dossier.py) (`dossier.md`, `fair_sources.json`, `references.bib`, verificación SHA-256 y puerta `--strict-critic`).
 - **`datosbolivia-datamesh`**: Descubrimiento federado en `datosbolivia.github.io`, inspección de contratos `datapackage` y consultas DuckDB SQL con `datamesh`; incluye CLI cero-dependencias [`datosbolivia_cli.py`](plugin/skills/datosbolivia-datamesh/scripts/datosbolivia_cli.py).
-- **`fair-research-notebooks`**: Protocolo en 6 fases para cuadernos reproducibles y exportación de bundles FAIR/OKF/RO-Crate/`CITATION.cff`; incluye CLI standalone [`fair_notebook_tools.py`](plugin/skills/fair-research-notebooks/scripts/fair_notebook_tools.py).
-- **`data-shield-skill`**: Protocolo de las 20 herramientas MCP de `data-shield-mcp` para manipular Jupyter Notebooks sin saturar el contexto.
-- **`data-research`**: Metodología agnóstica multiformato (Parquet, CSV, JSON, SQL, DuckDB) y trazabilidad analítica.
-- **`okf-knowledge-base`**: Estándar Open Knowledge Format (OKF v0.2) y extensión boliviana ODKF v0.2 (`skos`, `contracts`, `x-policy`, `lineage`).
-- **`notebooklm`**: Integración con Gemini Notebook / NotebookLM (`nlm` CLI y `notebooklm-mcp`) como memoria bibliográfica persistente.
-- **`research-methodology`**: Clasificación formal de preguntas de investigación, diseño muestral/experimental y controles de validez.
-- **`agent-guardrails`**: Reglas antialucinación, verificación previa de esquemas, cita obligatoria de tríadas/DOIs e integridad FAIR.
+- **`fair-research-notebooks`**: Protocolo en 7 fases para cuadernos reproducibles y exportación verificable (`execution_manifest.json`, OKF/RO-Crate/`CITATION.cff`); incluye CLI [`fair_notebook_tools.py`](plugin/skills/fair-research-notebooks/scripts/fair_notebook_tools.py) con subcomandos `init`, `set-metadata`, `execute`, `audit`, `export`, `verify-bundle`.
+- **`quarto-fair-papers`**: Andamiaje y verificación de manuscritos Quarto (`project: type: manuscript`) con extensiones (`arxiv`, `joss`, `plos`, `elsevier`, `springer`), `{{< embed >}}` y `{ojs}` DataMesh; incluye CLI [`quarto_paper_tools.py`](plugin/skills/quarto-fair-papers/scripts/quarto_paper_tools.py).
+- **`scientific-critic`**: Auditoría científica adversa (AST, falsación, `x-policy`, citas huérfanas, deriva SHA-256, calibración secuencial Vovk–Wang *e-values*); incluye CLI [`critic_audit.py`](plugin/skills/scientific-critic/scripts/critic_audit.py).
+- **`data-shield-skill`**: Protocolo de las 22 herramientas MCP de `data-shield-mcp`.
+- **`data-research`**: Metodología agnóstica multiformato (Parquet, CSV, JSON, SQL, DuckDB).
+- **`okf-knowledge-base`**: Estándar OKF v0.2 y extensión boliviana ODKF v0.2.
+- **`notebooklm`**: Integración con Gemini Notebook / NotebookLM (`nlm` CLI y `notebooklm-mcp`).
+- **`research-methodology`**: Diseño muestral/experimental y controles de validez.
+- **`agent-guardrails`**: Reglas antialucinación, esquemas previos e integridad FAIR.
 
 ### Arquitectura e Ingeniería de Software (9)
 - `domain-driven-design`, `documentation-and-adrs`, `hexagonal-architecture`, `python-code-style`, `python-testing-patterns`, `python-performance-optimization`, `security-review`, `keep-it-simple`, `technical-reference-comments`.
@@ -53,47 +59,52 @@ Suite modular de **agentes, skills, herramientas CLI y servidores MCP** para **A
 
 ## 4. Servidores MCP Portables (`plugin/mcp_config.json`)
 
-Los tres servidores MCP utilizan scripts lanzadores portables en `plugin/scripts/` (`sh`) sin rutas absolutas de máquina:
-
-1. **`data-shield-mcp`** (`20` herramientas, `2` recursos `info://mcp` y `fair://schema`):
-   - *Manipulación y kernel (16):* `create_notebook` (con soporte `template="blank"|"fair_bolivia"|"imrad"`), `add_and_execute_cell`, `edit_and_execute_cell`, `add_markdown_cell`, `edit_markdown_cell`, `insert_cell`, `execute_cell`, `read_cell`, `read_notebook_status`, `move_cell`, `delete_cell`, `clear_all_outputs`, `inspect_memory`, `run_scratchpad_code`, `restart_kernel`, `interrupt_kernel`.
-   - *Gobernanza FAIR (4):* `set_fair_metadata`, `audit_fair_notebook`, `export_fair_bundle`, `verify_reproducibility`.
-2. **`datamesh-mcp`** (`13` herramientas, preconfigurado con `DATAMESH_CATALOGS=https://datosbolivia.github.io/llms.txt`):
-   - `datamesh_discover_catalogs`, `datamesh_search_catalog`, `datamesh_get_dataproduct`, `datamesh_query_resource`, `datamesh_sql_query`, `query_sql`, `read_resource`, `datamesh_discover_endpoint`, `datamesh_harvest_ckan`, `datamesh_get_lineage`, `datamesh_handshake`, `datamesh_read_concept_body`, `datamesh_get_knowledge_graph`.
+1. **`data-shield-mcp`** (`22` herramientas, `2` recursos `info://mcp` y `fair://schema`):
+   - *Manipulación y kernel (16):* `create_notebook`, `add_and_execute_cell`, `edit_and_execute_cell`, `add_markdown_cell`, `edit_markdown_cell`, `insert_cell`, `execute_cell`, `read_cell`, `read_notebook_status`, `move_cell`, `delete_cell`, `clear_all_outputs`, `inspect_memory`, `run_scratchpad_code`, `restart_kernel`, `interrupt_kernel`.
+   - *Gobernanza FAIR, Crítico y Quarto (6):* `set_fair_metadata`, `audit_fair_notebook`, `export_fair_bundle`, `verify_reproducibility`, `inspect_notebook_for_critic`, `export_quarto_manuscript`.
+2. **`datamesh-mcp`** (`13` herramientas, preconfigurado con `DATAMESH_CATALOGS=https://datosbolivia.github.io/llms.txt`).
 3. **`notebooklm-mcp`**: Servidor MCP de `notebooklm-mcp-cli` sobre `stdio`.
 
 ---
 
-## 5. Instalación y Uso Rápido
+## 5. Instalación Multi-Herramienta (`scripts/setup.sh`)
 
-### Instalación del Plugin en Antigravity
+Compatible con **Antigravity**, **Claude Code** (`.claude-plugin/plugin.json`, `.mcp.json`, `CLAUDE.md`), **Gemini CLI** (`gemini-extension.json`, `GEMINI.md`), **Cursor** (`.cursor-plugin/plugin.json`, `.cursor/mcp.json`, `.cursor/rules/bolivia-fair-research.mdc`), **OpenCode** (`opencode.json`, `AGENTS.md`), **Codex CLI** (`.codex-plugin/plugin.json`, `.agents/plugins/marketplace.json`, `AGENTS.md`, `.codex/config.toml.example`) e instalador transversal `scripts/setup.sh`:
+
 ```bash
-# Desde el repositorio clonado (o mediante URL directa de GitHub):
-agy plugin validate ./plugin --strict
+# Vista previa para todas las herramientas en el workspace actual
+sh scripts/setup.sh --target all --dry-run
+
+# Instalar en un proyecto específico para una o todas las herramientas
+sh scripts/setup.sh --target claude --workspace /ruta/a/mi-investigacion
+sh scripts/setup.sh --target cursor --workspace /ruta/a/mi-investigacion
+sh scripts/setup.sh --target opencode --workspace /ruta/a/mi-investigacion
+sh scripts/setup.sh --target codex --workspace /ruta/a/mi-investigacion
+sh scripts/setup.sh --target gemini --workspace /ruta/a/mi-investigacion
+
+# Plugin nativo de Antigravity
+agy plugin validate ./plugin --strict --json
 agy plugin install ./plugin
 ```
 
-### Herramientas Runtime Recomendadas (con `uv`)
+### Herramientas Runtime Opcionales (con `uv` y Quarto)
 ```bash
-# Instalar DataMesh CLI/SDK (opcional para DuckDB SQL + MCP completo)
 uv tool install "git+https://github.com/datosbolivia/datamesh.git#subdirectory=bindings/python"
-
-# Instalar NotebookLM CLI/MCP (opcional para memoria bibliográfica)
 uv tool install notebooklm-mcp-cli
+# Para renderizar PDFs/HTML científicos desde manuscritos Quarto:
+quarto add quarto-journals/plos   # o arxiv, joss, elsevier, springer
 ```
 
 ### Uso Directo de los CLIs Cero-Dependencias (Python 3.10+ stdlib)
 ```bash
-# Descubrir e inspeccionar nodos de Datos Bolivia sin dependencias externas
-python3 plugin/skills/datosbolivia-datamesh/scripts/datosbolivia_cli.py well-known
-python3 plugin/skills/datosbolivia-datamesh/scripts/datosbolivia_cli.py search "censo"
-python3 plugin/skills/datosbolivia-datamesh/scripts/datosbolivia_cli.py inspect censo-2024 --with-schema
-
-# Inicializar, auditar y empaquetar un cuaderno FAIR
-python3 plugin/skills/fair-research-notebooks/scripts/fair_notebook_tools.py init notebooks/estudio.ipynb --template fair_bolivia --title "Estudio Bolivia"
+python3 plugin/skills/datosbolivia-datamesh/scripts/datosbolivia_cli.py search "sismos" --json
+python3 plugin/skills/fair-research-notebooks/scripts/fair_notebook_tools.py init notebooks/estudio.ipynb --template fair_bolivia --title "Estudio Bolivia" --description "Análisis reproducible"
 python3 plugin/skills/fair-research-notebooks/scripts/fair_notebook_tools.py audit notebooks/estudio.ipynb --json
+python3 plugin/skills/scientific-critic/scripts/critic_audit.py audit-notebook notebooks/estudio.ipynb --json
+python3 plugin/skills/scientific-critic/scripts/critic_audit.py evalue-check --pvalues 0.01,0.004 --json
 python3 plugin/skills/fair-research-notebooks/scripts/fair_notebook_tools.py export notebooks/estudio.ipynb --out fair_bundles/estudio
-python3 plugin/skills/fair-research-notebooks/scripts/fair_notebook_tools.py verify-bundle fair_bundles/estudio --json
+python3 plugin/skills/quarto-fair-papers/scripts/quarto_paper_tools.py scaffold fair_bundles/estudio --out papers/estudio --journal plos --include-ojs --json
+python3 plugin/skills/quarto-fair-papers/scripts/quarto_paper_tools.py verify-paper papers/estudio --json
 ```
 
 ---
@@ -112,22 +123,26 @@ agy plugin validate ./plugin --strict --json
 ```text
 bolivia-research-agent/
 ├── README.md
-├── pyproject.toml                       # Paquete data-shield-mcp (v0.2.0)
-├── data_shield_mcp/                     # Servidor MCP (20 herramientas, núcleo FAIR puro stdlib)
-│   ├── __init__.py
-│   ├── __main__.py
-│   ├── fair.py                          # Plantillas, auditoría FAIR 0-100, exportador y verificador SHA-256
-│   ├── kernel.py
-│   ├── sanitizer.py
-│   ├── server.py
+├── AGENTS.md / CLAUDE.md / GEMINI.md    # Instrucciones multi-herramienta
+├── .mcp.json / gemini-extension.json / opencode.json
+├── .claude-plugin/plugin.json
+├── .codex-plugin/plugin.json            # Manifiesto nativo Codex (apunta a ./plugin/skills)
+├── .cursor-plugin/plugin.json           # Manifiesto nativo Cursor (apunta a ./plugin/skills)
+├── .agents/plugins/marketplace.json     # Catálogo local estilo demolab
+├── .cursor/{mcp.json, rules/bolivia-fair-research.mdc}
+├── .codex/config.toml.example
+├── pyproject.toml                       # Paquete data-shield-mcp (v1.3.0, Python >=3.10)
+├── scripts/setup.sh                     # Instalador POSIX multi-harness
+├── data_shield_mcp/                     # Servidor MCP (22 herramientas, pure-stdlib FAIR + Quarto)
+│   ├── fair.py                          # Auditoría AST, x-policy, execution_manifest.json, verificador Tamper D
+│   ├── quarto.py                        # Manuscritos Quarto + extensiones + {ojs} DataMesh + BibTeX
+│   ├── kernel.py / sanitizer.py / server.py
 │   └── context/servidor_mcp_contexto.md
-├── plugin/                              # Paquete oficial del Plugin Antigravity (v1.2.0)
-│   ├── plugin.json
-│   ├── mcp_config.json
-│   ├── assets/logo.svg
+├── plugin/                              # Paquete oficial Plugin Antigravity (v1.3.0)
+│   ├── plugin.json / mcp_config.json
 │   ├── scripts/                         # Lanzadores POSIX portables para los 3 MCP servers
-│   ├── agents/                          # 5 definiciones de agentes (3 principales + 2 alias)
+│   ├── agents/                          # 6 agentes (incluyendo scientific-critic-agent)
 │   ├── rules/AGENTS.md
-│   └── skills/                          # 17 skills (incluyendo datosbolivia-datamesh y fair-research-notebooks)
-└── tests/                               # Suite automatizada unittest (cero dependencias externas)
+│   └── skills/                          # 20 skills + CLIs standalone cero-dependencias
+└── tests/                               # Suite automatizada unittest (pure stdlib)
 ```

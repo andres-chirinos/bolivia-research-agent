@@ -35,8 +35,8 @@ Selecciona la superficie disponible siguiendo este orden de prioridad:
    - Herramientas principales: `datamesh_discover_catalogs`, `datamesh_search_catalog`, `datamesh_get_dataproduct`, `datamesh_query_resource`, `datamesh_sql_query`, `query_sql`, `read_resource`, `datamesh_discover_endpoint`, `datamesh_harvest_ckan`, `datamesh_get_lineage`, `datamesh_handshake`, `datamesh_read_concept_body`, `datamesh_get_knowledge_graph`.
 2. **Superficie 2 — CLI `datamesh` y Python SDK (`import datamesh as dm`):**
    - Preferida dentro de cuadernos Jupyter (`data-shield-mcp`) para análisis reproducibles, pipelines en Pandas/Polars/DuckDB y generación de paquetes (`dm.create_datapackage`, `dm.validate`, `dm.publish`).
-3. **Superficie 3 — CLI cero-dependencias (`scripts/datosbolivia_cli.py`):**
-   - Siempre disponible con `python3` estándar cuando `datamesh-mcp` o `datamesh` no están instalados aún. Permite consultar `/.well-known/datamesh.json`, `/llms.txt`, buscar nodos sin sensibilidad a tildes, inspeccionar contratos `datapackage.yml/yaml/json` y extraer tríadas canónicas.
+3. **Superficie 3 — CLI cero-dependencias (`<skill_dir>/scripts/datosbolivia_cli.py`):**
+   - Siempre disponible con `python3` estándar cuando `datamesh-mcp` o `datamesh` no están instalados aún (referencia la ruta resuelta de la skill, p. ej. `python3 "$(dirname ...)/scripts/datosbolivia_cli.py"` o `<skill_dir>/scripts/datosbolivia_cli.py`). Permite consultar `/.well-known/datamesh.json`, `/llms.txt`, buscar nodos sin sensibilidad a tildes, inspeccionar contratos `datapackage.yml/yaml/json` y extraer tríadas canónicas y `resolved_path` sobre URLs relativas/contenedores ZIP.
 
 ---
 
@@ -48,17 +48,17 @@ Selecciona la superficie disponible siguiendo este orden de prioridad:
 - Con MCP: `datamesh_discover_catalogs()` o `datamesh_search_catalog(keyword="...")`.
 - Con CLI fallback:
   ```bash
-  python3 scripts/datosbolivia_cli.py well-known --json
-  python3 scripts/datosbolivia_cli.py search "censo" --json
+  python3 <skill_dir>/scripts/datosbolivia_cli.py well-known --json
+  python3 <skill_dir>/scripts/datosbolivia_cli.py search "censo" --json
   ```
 
 ### Paso 2: Schema-First Verification (Obligatorio antes de consultar)
 Nunca adivines nombres de columnas, tipos ni rutas de recursos:
 - Con MCP: `datamesh_get_dataproduct(uri=...)` y `datamesh_read_concept_body(uri=...)`, luego una prueba `LIMIT 1` en `datamesh_sql_query`.
-- Con CLI fallback:
+- Con CLI fallback (`inspect` resuelve automáticamente URLs absolutas en `resolved_path`, incluyendo nodos dentro de archivos ZIP):
   ```bash
-  python3 scripts/datosbolivia_cli.py inspect censo-2024 --with-schema --json
-  python3 scripts/datosbolivia_cli.py triads air_quality
+  python3 <skill_dir>/scripts/datosbolivia_cli.py inspect censo-2024 --with-schema --json
+  python3 <skill_dir>/scripts/datosbolivia_cli.py triads sismos
   ```
 
 ### Paso 3: Consulta SQL con Tríadas Canónicas
@@ -67,13 +67,13 @@ Las tablas federadas se direccionan como `'catalogo:dataset:recurso'` (o `'datas
 import datamesh as dm
 
 df = dm.to_df(dm.sql("""
-    SELECT lugar_nombre, ROUND(AVG(valor_ica), 2) AS ica_medio, COUNT(*) AS n
-    FROM 'bolivia:air_quality:calidad_aire'
-    GROUP BY lugar_nombre
-    ORDER BY ica_medio DESC
+    SELECT departamento, ROUND(AVG(magnitud), 2) AS mag_media, COUNT(*) AS n
+    FROM 'bolivia:sismos:sismos'
+    GROUP BY departamento
+    ORDER BY n DESC
 """))
 ```
-Para archivos en contenedor ZIP (como `censo-2024`), verifica primero las rutas/recursos declarados en `datapackage.yaml` o usa `read_resource` / `dm.resolve_resource`.
+Para archivos en contenedor ZIP (como `censo-2024`) o contratos relativos, usa `resolved_path` entregado por `datosbolivia_cli.py inspect` / `datapackage.yaml` o las herramientas `read_resource` / `dm.resolve_resource`.
 
 ---
 
@@ -94,7 +94,7 @@ Combina evidencia empírica boliviana con habilidades científicas de `science`:
 
 | Dominio Bolivia (`datosbolivia.github.io`) | Skill de `science` complementaria | Uso científico integrado |
 | :--- | :--- | :--- |
-| `snis`, `bo-mortalidad`, `censo-2024` | `literature-search-pubmed`, `literature-search-europepmc`, `embl-ebi-ols` | Epidemiología boliviana anclada a ontologías DOID/HP y literatura médica |
+| `snis`, `bo-mortalidad`, `censo-2024` | `pubmed-database`, `literature-search-europepmc`, `embl-ebi-ols` | Epidemiología boliviana anclada a ontologías DOID/HP y literatura médica |
 | `air_quality`, `meteorologia-bolivia`, `sismos` | `literature-search-openalex`, `literature-search-arxiv`, `embl-ebi-ols` | Modelado ambiental, calidad del aire y riesgo sísmico andino |
 | `geodatos`, `censo-2024`, `elecciones-bolivia` | `literature-search-openalex`, `workflow-skill-creator` | Análisis espacial y socioeconómico reproducible con códigos `ISO 3166-2:BO` e INE |
 | `bcb-semanal`, `indicadores-inflacion`, `bo-comex`, `p2p-bob-exchange` | `literature-search-openalex`, `literature-search-arxiv` | Econometría, series temporales y finanzas públicas reproducibles |

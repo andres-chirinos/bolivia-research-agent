@@ -1,0 +1,36 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": [
+    "AGENTS.md",
+    "plugin/rules/AGENTS.md"
+  ],
+  "mcp": {
+    "data-shield-mcp": {
+      "type": "local",
+      "command": [
+        "sh",
+        "plugin/scripts/run_data_shield_mcp.sh"
+      ],
+      "enabled": true
+    },
+    "datamesh-mcp": {
+      "type": "local",
+      "command": [
+        "sh",
+        "plugin/scripts/run_datamesh_mcp.sh"
+      ],
+      "environment": {
+        "DATAMESH_CATALOGS": "https://datosbolivia.github.io/llms.txt"
+      },
+      "enabled": true
+    },
+    "notebooklm-mcp": {
+      "type": "local",
+      "command": [
+        "sh",
+        "plugin/scripts/run_notebooklm_mcp.sh"
+      ],
+      "enabled": true
+    }
+  }
+}

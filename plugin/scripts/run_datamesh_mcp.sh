@@ -9,7 +9,14 @@ find_bin() {
     command -v "$name"
     return 0
   fi
-  for candidate in "$HOME/.local/bin/$name" "$HOME/.cargo/bin/$name" "/usr/local/bin/$name"; do
+  for candidate in \
+    "$HOME/.local/bin/$name" \
+    "$HOME/.cargo/bin/$name" \
+    "$HOME/.pyenv/shims/$name" \
+    "$HOME/.asdf/shims/$name" \
+    "/opt/homebrew/bin/$name" \
+    "/home/linuxbrew/.linuxbrew/bin/$name" \
+    "/usr/local/bin/$name"; do
     if [ -x "$candidate" ]; then
       printf '%s\n' "$candidate"
       return 0

@@ -239,7 +239,7 @@ def parse_simple_yaml(text: str) -> Any:
                     break
                 item_body = txt[2:].strip()
                 idx += 1
-                if ":" in item_body and not item_body.startswith(("http://", "https://")):
+                if re.match(r"^[A-Za-z0-9_@$.-]+\s*:(?:\s|$)", item_body):
                     k, _, v = item_body.partition(":")
                     k = _strip_quotes(k.strip())
                     v = v.strip()
@@ -301,9 +301,18 @@ def parse_okf_markdown(md_text: str) -> dict[str, Any]:
     return {"frontmatter": {}, "body": md_text.strip()}
 
 
-def extract_datapackage_summary(dp_obj: dict[str, Any]) -> dict[str, Any]:
+def extract_datapackage_summary(dp_obj: dict[str, Any], contract_url: str = "") -> dict[str, Any]:
     """Flatten top-level and nested zip resources from a datapackage dict."""
     flattened: list[dict[str, Any]] = []
+
+    def resolve_href(raw_path: str) -> str:
+        if not raw_path:
+            return ""
+        if raw_path.startswith(("http://", "https://")):
+            return raw_path
+        if contract_url.startswith(("http://", "https://")):
+            return urljoin(contract_url, raw_path)
+        return raw_path
 
     def walk_resources(res_list: list[Any], container_path: str = "") -> None:
         for res in res_list:
@@ -312,7 +321,7 @@ def extract_datapackage_summary(dp_obj: dict[str, Any]) -> dict[str, Any]:
             nested = res.get("resources")
             path = str(res.get("path", "") or "")
             if isinstance(nested, list) and nested:
-                walk_resources(nested, container_path=path)
+                walk_resources(nested, container_path=resolve_href(path))
                 continue
             schema_fields = []
             schema = res.get("schema")
@@ -334,6 +343,7 @@ def extract_datapackage_summary(dp_obj: dict[str, Any]) -> dict[str, Any]:
                     "format": res.get("format", ""),
                     "mediatype": res.get("mediatype", ""),
                     "path": path,
+                    "resolved_path": container_path or resolve_href(path),
                     "container_path": container_path,
                     "x_policy": res.get("x-policy", "allow_all"),
                     "fields": schema_fields,
@@ -374,7 +384,7 @@ def _resolve_contract_datapackage(node_url: str, frontmatter: dict[str, Any]) ->
             else:
                 parsed = parse_simple_yaml(raw)
             if isinstance(parsed, dict) and parsed.get("resources"):
-                summary = extract_datapackage_summary(parsed)
+                summary = extract_datapackage_summary(parsed, contract_url=url)
                 summary["contract_url"] = url
                 return summary
         except (HTTPError, URLError, ValueError, json.JSONDecodeError):

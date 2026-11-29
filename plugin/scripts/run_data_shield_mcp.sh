@@ -2,7 +2,10 @@
 set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-REPO_ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)"
+PLUGIN_ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)"
+REPO_ROOT="$(CDPATH= cd -- "$PLUGIN_ROOT/.." && pwd)"
+GIT_REF="${DATA_SHIELD_GIT_REF:-}"
+GIT_SPEC="git+https://github.com/andres-chirinos/bolivia-research-agent.git${GIT_REF:+@$GIT_REF}"
 
 find_bin() {
   name="$1"
@@ -10,7 +13,14 @@ find_bin() {
     command -v "$name"
     return 0
   fi
-  for candidate in "$HOME/.local/bin/$name" "$HOME/.cargo/bin/$name" "/usr/local/bin/$name"; do
+  for candidate in \
+    "$HOME/.local/bin/$name" \
+    "$HOME/.cargo/bin/$name" \
+    "$HOME/.pyenv/shims/$name" \
+    "$HOME/.asdf/shims/$name" \
+    "/opt/homebrew/bin/$name" \
+    "/home/linuxbrew/.linuxbrew/bin/$name" \
+    "/usr/local/bin/$name"; do
     if [ -x "$candidate" ]; then
       printf '%s\n' "$candidate"
       return 0
@@ -30,7 +40,7 @@ if UV_BIN="$(find_bin uv)"; then
 fi
 
 if UVX_BIN="$(find_bin uvx)"; then
-  exec "$UVX_BIN" --from "git+https://github.com/andres-chirinos/bolivia-research-agent.git" data-shield-mcp
+  exec "$UVX_BIN" --from "$GIT_SPEC" data-shield-mcp
 fi
 
 if [ -d "$REPO_ROOT/data_shield_mcp" ]; then
@@ -44,6 +54,6 @@ fi
 
 printf '%s\n' \
   "Error: data-shield-mcp runtime not found." \
-  "Install uv (https://astral.sh/uv) and run: uv tool install git+https://github.com/andres-chirinos/bolivia-research-agent.git" \
+  "Install uv (https://astral.sh/uv) and run: uv tool install '$GIT_SPEC'" \
   >&2
 exit 1

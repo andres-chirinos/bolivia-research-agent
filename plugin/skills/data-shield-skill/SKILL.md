@@ -1,15 +1,16 @@
 ---
 name: data-shield-skill
 description: >-
-  Instrucciones y procedimientos técnicos para crear, manipular, ejecutar, auditar
-  y empaquetar bajo estándares FAIR notebooks de Jupyter (.ipynb) a través del servidor
-  data-shield-mcp (20 herramientas). Enseña el uso de cada herramienta del MCP, la gestión
-  del kernel, la protección de la ventana de contexto y la exportación OKF/DataPackage/RO-Crate.
+  Instrucciones y procedimientos técnicos para crear, manipular, ejecutar, auditar,
+  exportar manuscritos Quarto y empaquetar bajo estándares FAIR notebooks de Jupyter (.ipynb)
+  a través del servidor data-shield-mcp (22 herramientas). Enseña el uso de cada herramienta
+  del MCP, la gestión del kernel, la inspección para el agente crítico, la exportación
+  OKF/DataPackage/RO-Crate/execution_manifest y la generación de papers Quarto.
 ---
 
 # Habilidad: data-shield-skill
 
-Esta habilidad proporciona el protocolo operativo y técnico para interactuar con notebooks de Jupyter (`.ipynb`) mediante el servidor **`data-shield-mcp`** (20 herramientas y 2 recursos MCP), garantizando ejecución en un entorno local aislado, protección estricta de la ventana de contexto y trazabilidad FAIR.
+Esta habilidad proporciona el protocolo operativo y técnico para interactuar con notebooks de Jupyter (`.ipynb`) mediante el servidor **`data-shield-mcp`** (22 herramientas y 2 recursos MCP), garantizando ejecución en un entorno local aislado, protección estricta de la ventana de contexto, trazabilidad FAIR (`execution_manifest.json`) y publicación científica con Quarto.
 
 ---
 
@@ -17,12 +18,12 @@ Esta habilidad proporciona el protocolo operativo y técnico para interactuar co
 
 1. **Ubicación Forzosa de Notebooks:**
    - Todos los notebooks (`*.ipynb`) deben residir obligatoriamente en el subdirectorio `notebooks/` de la raíz del proyecto.
-   - Dicho directorio debe estar excluido en `.antigravityignore` y `.gitignore` para evitar que el LLM intente indexar o leer el JSON crudo del notebook.
-   - Si la carpeta `notebooks/` no existe en el proyecto cliente, créala con el comando de sistema `mkdir notebooks` antes de inicializar el notebook con el MCP.
+   - Dicho directorio debe estar excluido en `.gitignore` y las reglas de ignorado del cliente (`.antigravityignore`, `.cursorignore`, etc.) para evitar que el LLM intente indexar o leer el JSON crudo del notebook.
+   - Si la carpeta `notebooks/` no existe en el proyecto cliente, créala con el comando de sistema `mkdir -p notebooks` antes de inicializar el notebook con el MCP.
 
 2. **Prohibición de Manipulación Directa de Archivos:**
-   - **NUNCA** leas, crees ni edites archivos `.ipynb` mediante herramientas de lectura de texto (`view_file`), editores de archivo, comandos de shell (`cat`, `echo`, `sed`) o scripts de Python independientes.
-   - Toda interacción con el contenido y la ejecución del notebook debe realizarse **exclusivamente a través de las herramientas del servidor `data-shield-mcp`**.
+   - **NUNCA** leas, crees ni edites archivos `.ipynb` mediante herramientas genéricas de lectura o edición de texto (`read_file`, `view_file`, `edit_file`, `write_file`), comandos de shell (`cat`, `echo`, `sed`) o scripts independientes fuera del MCP/CLI FAIR.
+   - Toda interacción con el contenido y la ejecución del notebook debe realizarse **exclusivamente a través de las herramientas del servidor `data-shield-mcp`** (incluyendo `inspect_notebook_for_critic` para auditoría adversa en modo solo lectura).
 
 3. **Directorio de Ejecución y Rutas Relativas:**
    - El kernel de Jupyter ejecuta el código situándose directamente en el directorio del notebook (`notebooks/`), emulando el comportamiento interactivo de editores como VS Code.
@@ -54,7 +55,7 @@ Esta habilidad proporciona el protocolo operativo y técnico para interactuar co
 
 ---
 
-## 3. Catálogo de Herramientas MCP (`data-shield-mcp` — 20 Herramientas)
+## 3. Catálogo de Herramientas MCP (`data-shield-mcp` — 22 Herramientas)
 
 ### Tabla de Referencia Rápida de Invocación
 
@@ -78,8 +79,10 @@ Esta habilidad proporciona el protocolo operativo y técnico para interactuar co
 | 16 | `interrupt_kernel` | *(ninguno)* | — | `{}` |
 | 17 | `set_fair_metadata` | `id?`, `title?`, `description?`, `authors?`, `license?`, `keywords?`, `research_question?`, `methodology?`, `spatial?`, `temporal?`, `skos?`, `sources?`, `science_skills_used?` | — | `{"title": "Estudio ICA", "license": "CC-BY-4.0", "keywords": ["bolivia", "ica"]}` |
 | 18 | `audit_fair_notebook` | `output_format="markdown"` (`"markdown"` \| `"json"`) | — | `{"output_format": "markdown"}` |
-| 19 | `export_fair_bundle` | `output_dir?`, `data_files?`, `include_env=True` | — | `{"output_dir": "fair_bundles/estudio-ica", "data_files": ["data/resumen.csv"]}` |
+| 19 | `export_fair_bundle` | `output_dir?`, `data_files?`, `input_files?`, `output_files?`, `resource_policies?`, `falsification_report?`, `include_env=True` | — | `{"output_dir": "fair_bundles/estudio-ica", "data_files": ["data/resumen.csv"]}` |
 | 20 | `verify_reproducibility` | *(ninguno)* | — | `{}` |
+| 21 | `inspect_notebook_for_critic` | `notebook_path?`, `include_code=True`, `include_outputs=True`, `max_output_chars=1200` | `path` | `{"notebook_path": "notebooks/estudio.ipynb"}` |
+| 22 | `export_quarto_manuscript` | `output_dir?`, `journal="default"`, `notebook_path?`, `bundle_dir?`, `embed_cells?`, `bibliography?`, `include_datamesh_ojs=True` | — | `{"output_dir": "papers/estudio", "journal": "plos", "bundle_dir": "fair_bundles/estudio"}` |
 
 Recursos MCP expuestos: `info://mcp` y `fair://schema`.
 
@@ -148,8 +151,12 @@ Permiten gestionar la estabilidad y el estado de la sesión de ejecución:
   - *Cuándo usar:* Antes de concluir el estudio. Reinicia el kernel y re-ejecuta todas las celdas de código en orden `0..N-1` verificando cero errores y secuencia monotónica.
 - **`audit_fair_notebook(output_format="markdown")`**:
   - *Cuándo usar:* Para evaluar 14 controles determinísticos FAIR (`F`, `A`, `I`, `R`; 0–100 puntos) y obtener recomendaciones concretas de mejora.
-- **`export_fair_bundle(output_dir?, data_files?, include_env=True)`**:
-  - *Cuándo usar:* Para generar un paquete reproducible completo con `index.md` (OKF/ODKF v0.2), `datapackage.json`/`yaml` con hashes SHA-256, `ro-crate-metadata.json` (1.1), `CITATION.cff`, `log.md` y `environment.json`.
+- **`export_fair_bundle(output_dir?, data_files?, input_files?, output_files?, resource_policies?, falsification_report?, include_env=True)`**:
+  - *Cuándo usar:* Para generar un paquete reproducible completo con `index.md` (OKF/ODKF v0.2), `datapackage.json`/`yaml` con hashes SHA-256 (respetando `x-policy` `zero_microdata`/`deny` sin exponer microdatos), `ro-crate-metadata.json` (1.1), `CITATION.cff`, `log.md`, `environment.json` y `execution_manifest.json` (`inputs -> ejecución -> outputs`).
+- **`inspect_notebook_for_critic(notebook_path?, include_code=True, include_outputs=True, max_output_chars=1200)`**:
+  - *Cuándo usar:* Para que un **agente crítico independiente** (`scientific-critic-agent`) inspeccione metadatos FAIR, fuentes, código, secuencia `execution_count` y salidas numéricas sin leer JSON crudo ni base64.
+- **`export_quarto_manuscript(output_dir?, journal="default", notebook_path?, bundle_dir?, embed_cells?, bibliography?, include_datamesh_ojs=True)`**:
+  - *Cuándo usar:* Para generar un manuscrito científico Quarto (`_quarto.yml` con `type: manuscript`, `index.qmd` con `{{< embed >}}` hacia celdas reales del notebook, `{ojs}` DataMesh opcional, `references.bib` y extensión de journal `default|arxiv|joss|plos|elsevier|springer`).
 
 ---
 
@@ -169,5 +176,7 @@ Al abordar una solicitud de análisis o transformación de datos:
    - Si genera un gráfico, asegura la configuración `%matplotlib ipympl` y finaliza con `plt.show()`.
 5. **Depuración Focalizada:**
    - En caso de excepción o error, consulta el detalle usando `read_cell(cell_index)` y corrige con `edit_and_execute_cell(cell_index, nuevo_codigo)`. Evita solicitar el estado general del notebook a menos que sea indispensable.
-6. **Cierre FAIR y Reproducibilidad:**
-   - Ejecuta `verify_reproducibility()`, revisa `audit_fair_notebook()` (objetivo `>= 75/100`) y exporta mediante `export_fair_bundle()`.
+6. **Revisión Adversa, Cierre FAIR y Paper Quarto:**
+   - Ejecuta `verify_reproducibility()` y `audit_fair_notebook()` (objetivo `>= 75/100`).
+   - Invoca `inspect_notebook_for_critic` y solicita revisión al agente crítico (`scientific-critic-agent`) antes de empaquetar.
+   - Exporta con `export_fair_bundle()` (con `execution_manifest.json`) y, si corresponde publicación científica, genera el manuscrito reproducible con `export_quarto_manuscript()`.
