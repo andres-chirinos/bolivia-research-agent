@@ -1,7 +1,17 @@
 {
-    "$schema": "https://antigravity.google/schemas/v1/plugin.json",
-    "name": "bolivia-research-agent",
-    "displayName": "Engineering & Research Multi-Agent Suite",
-    "version": "1.1.0",
-    "description": "Suite integral de agentes especializados para Antigravity: Investigación y Ciencia de Datos con protección de tokens (data-shield-mcp), Arquitectura de Software y Requerimientos (Domain-Driven Design / ADRs) e Implementación Técnica desacoplada (Arquitectura Hexagonal / SOLID / TDD)."
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "bolivia-research-agent",
+  "displayName": "Bolivia FAIR Research, Quarto & Critic Suite",
+  "version": "1.3.0",
+  "description": "Complementa el plugin science de Antigravity y múltiples harnesses (Claude Code, Gemini CLI, Cursor, OpenCode, Codex) con cuadernos Jupyter FAIR verificables (data-shield-mcp), manuscritos reproducibles en Quarto con extensiones, agente Crítico Científico adversarial, memoria en NotebookLM y datos soberanos vía datosbolivia.github.io y DataMesh.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "Andrés Chirinos / Datos Bolivia",
+    "url": "https://datosbolivia.github.io"
+  },
+  "homepage": "https://datosbolivia.github.io",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/andres-chirinos/bolivia-research-agent"
+  }
 }

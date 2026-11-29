@@ -1,14 +1,8 @@
 {
   "mcpServers": {
     "data-shield-mcp": {
-      "command": "uv",
-      "args": [
-        "run",
-        "--project",
-        "/home/andreschirinos/Proyectos/data-shield",
-        "-m",
-        "data_shield_mcp"
-      ],
+      "command": "sh",
+      "args": ["scripts/run_data_shield_mcp.sh"],
       "tools": {
         "*": {
           "eager": true
@@ -60,12 +54,33 @@
         },
         "move_cell": {
           "eager": true
+        },
+        "set_fair_metadata": {
+          "eager": true
+        },
+        "audit_fair_notebook": {
+          "eager": true
+        },
+        "export_fair_bundle": {
+          "eager": true
+        },
+        "verify_reproducibility": {
+          "eager": true
+        },
+        "inspect_notebook_for_critic": {
+          "eager": true
+        },
+        "export_quarto_manuscript": {
+          "eager": true
         }
       }
     },
     "datamesh-mcp": {
-      "command": "datamesh",
-      "args": ["mcp-serve"],
+      "command": "sh",
+      "args": ["scripts/run_datamesh_mcp.sh"],
+      "env": {
+        "DATAMESH_CATALOGS": "https://datosbolivia.github.io/llms.txt"
+      },
       "tools": {
         "*": {
           "eager": true
@@ -91,14 +106,29 @@
         "read_resource": {
           "eager": true
         },
+        "datamesh_discover_endpoint": {
+          "eager": true
+        },
+        "datamesh_harvest_ckan": {
+          "eager": true
+        },
         "datamesh_get_lineage": {
+          "eager": true
+        },
+        "datamesh_handshake": {
+          "eager": true
+        },
+        "datamesh_read_concept_body": {
+          "eager": true
+        },
+        "datamesh_get_knowledge_graph": {
           "eager": true
         }
       }
     },
     "notebooklm-mcp": {
-      "command": "/home/andreschirinos/.local/bin/notebooklm-mcp",
-      "args": ["--transport", "stdio"]
+      "command": "sh",
+      "args": ["scripts/run_notebooklm_mcp.sh"]
     }
   }
 }

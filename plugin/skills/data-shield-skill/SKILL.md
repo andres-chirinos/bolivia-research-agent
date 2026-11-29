@@ -1,12 +1,16 @@
 ---
 name: data-shield-skill
 description: >-
-  Instrucciones y procedimientos técnicos para crear, manipular, ejecutar e inspeccionar notebooks de Jupyter (.ipynb) a través del servidor data-shield-mcp. Enseña el uso de cada herramienta del MCP, la gestión del kernel y la protección de la ventana de contexto mediante sanitización de datos y gráficos. Usar cuando se trabaje con análisis de datos en Jupyter o se requiera interactuar con notebooks sin saturar el contexto.
+  Instrucciones y procedimientos técnicos para crear, manipular, ejecutar, auditar,
+  exportar manuscritos Quarto y empaquetar bajo estándares FAIR notebooks de Jupyter (.ipynb)
+  a través del servidor data-shield-mcp (22 herramientas). Enseña el uso de cada herramienta
+  del MCP, la gestión del kernel, la inspección para el agente crítico, la exportación
+  OKF/DataPackage/RO-Crate/execution_manifest y la generación de papers Quarto.
 ---
 
 # Habilidad: data-shield-skill
 
-Esta habilidad proporciona el protocolo operativo y técnico para interactuar con notebooks de Jupyter (`.ipynb`) mediante el servidor **`data-shield-mcp`**, garantizando la ejecución en un entorno local aislado y la protección estricta de la ventana de contexto del modelo.
+Esta habilidad proporciona el protocolo operativo y técnico para interactuar con notebooks de Jupyter (`.ipynb`) mediante el servidor **`data-shield-mcp`** (22 herramientas y 2 recursos MCP), garantizando ejecución en un entorno local aislado, protección estricta de la ventana de contexto, trazabilidad FAIR (`execution_manifest.json`) y publicación científica con Quarto.
 
 ---
 
@@ -14,12 +18,12 @@ Esta habilidad proporciona el protocolo operativo y técnico para interactuar co
 
 1. **Ubicación Forzosa de Notebooks:**
    - Todos los notebooks (`*.ipynb`) deben residir obligatoriamente en el subdirectorio `notebooks/` de la raíz del proyecto.
-   - Dicho directorio debe estar excluido en `.antigravityignore` y `.gitignore` para evitar que el LLM intente indexar o leer el JSON crudo del notebook.
-   - Si la carpeta `notebooks/` no existe en el proyecto cliente, créala con el comando de sistema `mkdir notebooks` antes de inicializar el notebook con el MCP.
+   - Dicho directorio debe estar excluido en `.gitignore` y las reglas de ignorado del cliente (`.antigravityignore`, `.cursorignore`, etc.) para evitar que el LLM intente indexar o leer el JSON crudo del notebook.
+   - Si la carpeta `notebooks/` no existe en el proyecto cliente, créala con el comando de sistema `mkdir -p notebooks` antes de inicializar el notebook con el MCP.
 
 2. **Prohibición de Manipulación Directa de Archivos:**
-   - **NUNCA** leas, crees ni edites archivos `.ipynb` mediante herramientas de lectura de texto (`view_file`), editores de archivo, comandos de shell (`cat`, `echo`, `sed`) o scripts de Python independientes.
-   - Toda interacción con el contenido y la ejecución del notebook debe realizarse **exclusivamente a través de las herramientas del servidor `data-shield-mcp`**.
+   - **NUNCA** leas, crees ni edites archivos `.ipynb` mediante herramientas genéricas de lectura o edición de texto (`read_file`, `view_file`, `edit_file`, `write_file`), comandos de shell (`cat`, `echo`, `sed`) o scripts independientes fuera del MCP/CLI FAIR.
+   - Toda interacción con el contenido y la ejecución del notebook debe realizarse **exclusivamente a través de las herramientas del servidor `data-shield-mcp`** (incluyendo `inspect_notebook_for_critic` para auditoría adversa en modo solo lectura).
 
 3. **Directorio de Ejecución y Rutas Relativas:**
    - El kernel de Jupyter ejecuta el código situándose directamente en el directorio del notebook (`notebooks/`), emulando el comportamiento interactivo de editores como VS Code.
@@ -51,13 +55,13 @@ Esta habilidad proporciona el protocolo operativo y técnico para interactuar co
 
 ---
 
-## 3. Catálogo de Herramientas MCP (`data-shield-mcp`)
+## 3. Catálogo de Herramientas MCP (`data-shield-mcp` — 22 Herramientas)
 
 ### Tabla de Referencia Rápida de Invocación
 
 | # | Herramienta | Parámetros Principales | Alias Compatibles | Ejemplo de Invocación JSON |
 | :- | :--- | :--- | :--- | :--- |
-| 1 | `create_notebook` | `filename="analisis.ipynb"` | `notebook_name`, `name` | `{"filename": "analisis.ipynb"}` o `{}` |
+| 1 | `create_notebook` | `filename="analisis.ipynb"`, `template="blank"`, `title?`, `research_question?`, `license?` | `notebook_name`, `name` | `{"filename": "estudio.ipynb", "template": "fair_bolivia", "title": "Calidad del Aire"}` |
 | 2 | `add_and_execute_cell` | `code: str` | `source`, `content` | `{"code": "import pandas as pd\ndf = pd.read_csv('../data/data.csv')\ndf"}` |
 | 3 | `edit_and_execute_cell` | `cell_index: int`, `new_code: str` | `index`, `code`, `source`, `content` | `{"cell_index": 2, "new_code": "df.describe()"}` |
 | 4 | `add_markdown_cell` | `markdown_text: str` | `text`, `content`, `source` | `{"markdown_text": "## 1. Análisis Exploratorio"}` |
@@ -73,13 +77,21 @@ Esta habilidad proporciona el protocolo operativo y técnico para interactuar co
 | 14 | `run_scratchpad_code` | `code: str` | `source`, `content` | `{"code": "df.shape"}` |
 | 15 | `restart_kernel` | *(ninguno)* | — | `{}` |
 | 16 | `interrupt_kernel` | *(ninguno)* | — | `{}` |
+| 17 | `set_fair_metadata` | `id?`, `title?`, `description?`, `authors?`, `license?`, `keywords?`, `research_question?`, `methodology?`, `spatial?`, `temporal?`, `skos?`, `sources?`, `science_skills_used?` | — | `{"title": "Estudio ICA", "license": "CC-BY-4.0", "keywords": ["bolivia", "ica"]}` |
+| 18 | `audit_fair_notebook` | `output_format="markdown"` (`"markdown"` \| `"json"`) | — | `{"output_format": "markdown"}` |
+| 19 | `export_fair_bundle` | `output_dir?`, `data_files?`, `input_files?`, `output_files?`, `resource_policies?`, `falsification_report?`, `include_env=True` | — | `{"output_dir": "fair_bundles/estudio-ica", "data_files": ["data/resumen.csv"]}` |
+| 20 | `verify_reproducibility` | *(ninguno)* | — | `{}` |
+| 21 | `inspect_notebook_for_critic` | `notebook_path?`, `include_code=True`, `include_outputs=True`, `max_output_chars=1200` | `path` | `{"notebook_path": "notebooks/estudio.ipynb"}` |
+| 22 | `export_quarto_manuscript` | `output_dir?`, `journal="default"`, `notebook_path?`, `bundle_dir?`, `embed_cells?`, `bibliography?`, `include_datamesh_ojs=True` | — | `{"output_dir": "papers/estudio", "journal": "plos", "bundle_dir": "fair_bundles/estudio"}` |
+
+Recursos MCP expuestos: `info://mcp` y `fair://schema`.
 
 > [!TIP]
 > Todas las herramientas del servidor aceptan alias semánticos y toleran argumentos adicionales sin error (`extra='ignore'`). Para llamadas sin parámetros requeridos, basta con enviar un objeto JSON vacío `{}`.
 
 ---
 
-El servidor expone estas herramientas especializadas divididas en tres categorías operativas:
+El servidor expone estas herramientas especializadas divididas en cuatro categorías operativas:
 
 ### A. Herramientas de Inspección y Exploración Invisible (Scratchpad)
 Estas herramientas permiten validar hipótesis y explorar datos sin modificar el archivo `.ipynb` ni ensuciar la narrativa final:
@@ -99,9 +111,9 @@ Estas herramientas permiten validar hipótesis y explorar datos sin modificar el
 ### B. Herramientas de Edición y Estructuración del Notebook
 Permiten construir un documento analítico reproducible y ordenado:
 
-- **`create_notebook(filename="analisis.ipynb")`**:
-  - *Cuándo usar:* Al inicio del trabajo para inicializar o activar un notebook en `notebooks/<filename>`. Si el archivo ya existe en disco, lo carga en memoria preservando sus celdas.
-  - *Parámetros:* `filename` (nombre del archivo, por defecto `analisis.ipynb`).
+- **`create_notebook(filename="analisis.ipynb", template="blank", ...)`**:
+  - *Cuándo usar:* Al inicio del trabajo para inicializar o activar un notebook en `notebooks/<filename>`. Si es nuevo, admite `template="fair_bolivia"` o `template="imrad"` para poblar la estructura FAIR inicial. Si el archivo ya existe en disco, lo carga preservando sus celdas.
+  - *Parámetros:* `filename` (por defecto `analisis.ipynb`), `template`, `title`, `research_question`, `license`.
 - **`add_and_execute_cell(code)`**:
   - *Cuándo usar:* Para agregar un bloque de código funcional al final del documento y ejecutarlo de inmediato en el kernel.
   - *Comportamiento:* Añade la celda al `.ipynb`, almacena la salida completa en el archivo en disco y devuelve el resultado sanitizado al modelo.
@@ -132,6 +144,20 @@ Permiten gestionar la estabilidad y el estado de la sesión de ejecución:
 - **`clear_all_outputs()`**:
   - *Cuándo usar:* Para limpiar todas las salidas del archivo `.ipynb` antes de una entrega final si se requiere un notebook limpio de ejecución.
 
+### D. Herramientas de Gobernanza FAIR, Reproducibilidad y Empaquetado
+- **`set_fair_metadata(...)`**:
+  - *Cuándo usar:* Para registrar `id`, `title`, `description`, `authors`, `license`, `keywords`, `research_question`, `methodology`, `spatial`, `temporal`, `skos`, `sources` y `science_skills_used` dentro de `notebook.metadata["fair"]`.
+- **`verify_reproducibility()`**:
+  - *Cuándo usar:* Antes de concluir el estudio. Reinicia el kernel y re-ejecuta todas las celdas de código en orden `0..N-1` verificando cero errores y secuencia monotónica.
+- **`audit_fair_notebook(output_format="markdown")`**:
+  - *Cuándo usar:* Para evaluar 14 controles determinísticos FAIR (`F`, `A`, `I`, `R`; 0–100 puntos) y obtener recomendaciones concretas de mejora.
+- **`export_fair_bundle(output_dir?, data_files?, input_files?, output_files?, resource_policies?, falsification_report?, include_env=True)`**:
+  - *Cuándo usar:* Para generar un paquete reproducible completo con `index.md` (OKF/ODKF v0.2), `datapackage.json`/`yaml` con hashes SHA-256 (respetando `x-policy` `zero_microdata`/`deny` sin exponer microdatos), `ro-crate-metadata.json` (1.1), `CITATION.cff`, `log.md`, `environment.json` y `execution_manifest.json` (`inputs -> ejecución -> outputs`).
+- **`inspect_notebook_for_critic(notebook_path?, include_code=True, include_outputs=True, max_output_chars=1200)`**:
+  - *Cuándo usar:* Para que un **agente crítico independiente** (`scientific-critic-agent`) inspeccione metadatos FAIR, fuentes, código, secuencia `execution_count` y salidas numéricas sin leer JSON crudo ni base64.
+- **`export_quarto_manuscript(output_dir?, journal="default", notebook_path?, bundle_dir?, embed_cells?, bibliography?, include_datamesh_ojs=True)`**:
+  - *Cuándo usar:* Para generar un manuscrito científico Quarto (`_quarto.yml` con `type: manuscript`, `index.qmd` con `{{< embed >}}` hacia celdas reales del notebook, `{ojs}` DataMesh opcional, `references.bib` y extensión de journal `default|arxiv|joss|plos|elsevier|springer`).
+
 ---
 
 ## 4. Flujo de Trabajo Técnico Recomendado
@@ -139,7 +165,7 @@ Permiten gestionar la estabilidad y el estado de la sesión de ejecución:
 Al abordar una solicitud de análisis o transformación de datos:
 
 1. **Revisión del Contexto de Datos:**
-   - Inspecciona los metadatos o esquemas existentes (ej. `contexto_datos.md`) para entender tipos y nombres de columnas antes de escribir código.
+   - Inspecciona los metadatos o esquemas existentes (ej. `contexto_datos.md` o `datamesh_get_dataproduct`) para entender tipos y nombres de columnas antes de escribir código.
 2. **Validación en Borrador (Scratchpad):**
    - Utiliza `run_scratchpad_code` para validar rutas, dimensiones (`.shape`), valores faltantes o probar transformaciones complejas.
 3. **Estructuración Narrativa (Markdown):**
@@ -150,3 +176,7 @@ Al abordar una solicitud de análisis o transformación de datos:
    - Si genera un gráfico, asegura la configuración `%matplotlib ipympl` y finaliza con `plt.show()`.
 5. **Depuración Focalizada:**
    - En caso de excepción o error, consulta el detalle usando `read_cell(cell_index)` y corrige con `edit_and_execute_cell(cell_index, nuevo_codigo)`. Evita solicitar el estado general del notebook a menos que sea indispensable.
+6. **Revisión Adversa, Cierre FAIR y Paper Quarto:**
+   - Ejecuta `verify_reproducibility()` y `audit_fair_notebook()` (objetivo `>= 75/100`).
+   - Invoca `inspect_notebook_for_critic` y solicita revisión al agente crítico (`scientific-critic-agent`) antes de empaquetar.
+   - Exporta con `export_fair_bundle()` (con `execution_manifest.json`) y, si corresponde publicación científica, genera el manuscrito reproducible con `export_quarto_manuscript()`.

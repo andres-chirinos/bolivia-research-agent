@@ -1,0 +1,24 @@
+{
+  "name": "bolivia-research-agent",
+  "version": "1.3.0",
+  "description": "FAIR reproducible Jupyter notebooks (data-shield-mcp), Datos Bolivia / DataMesh federation, parallel FAIR deep research, Quarto manuscripts with journal extensions, adversarial scientific critic, and OKF/RO-Crate bundles.",
+  "author": {
+    "name": "Andrés Chirinos / Datos Bolivia",
+    "url": "https://datosbolivia.github.io"
+  },
+  "skills": "./plugin/skills",
+  "repository": "https://github.com/andres-chirinos/bolivia-research-agent",
+  "license": "MIT",
+  "keywords": [
+    "bolivia",
+    "datosbolivia",
+    "datamesh",
+    "fair",
+    "deep-research",
+    "jupyter",
+    "quarto",
+    "scientific-critic",
+    "okf",
+    "ro-crate"
+  ]
+}

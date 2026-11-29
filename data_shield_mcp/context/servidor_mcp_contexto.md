@@ -12,11 +12,12 @@ El objetivo del servidor es ejecutar código en un Jupyter Notebook local, conec
 El servidor debe configurarse como un paquete de Python empaquetable con `hatchling`. La estructura exacta de archivos debe ser:
 
 ```text
-data_mcp/
+data_shield_mcp/
 ├── pyproject.toml
-└── data-shield-mcp/
+└── data_shield_mcp/
     ├── __init__.py
     ├── __main__.py
+    ├── fair.py
     ├── kernel.py
     ├── sanitizer.py
     └── server.py
@@ -28,9 +29,9 @@ Debe definir el proyecto, las dependencias (`mcp[cli]>=2.1.1`, `jupyter-client>=
 ```toml
 [project]
 name = "data-shield-mcp"
-version = "0.1.0"
-requires-python = ">=3.14"
-dependencies = ["jupyter-client>=8.10.0", "mcp[cli]>=2.1.1", "nbformat>=5.11.1", "python-dotenv>=1.2.3"]
+version = "1.3.0"
+requires-python = ">=3.10"
+dependencies = ["jupyter-client>=8.10.0", "mcp[cli]>=1.2.0", "nbformat>=5.10.0", "python-dotenv>=1.0.0"]
 
 [project.scripts]
 dataShield-mcp = "data-shield-mcp.server:mcp.run"
@@ -101,23 +102,23 @@ Debe recibir la lista de outputs brutos que generó `kernel.py` y retornar un ú
 
 ## 5. Primitivas MCP y Estado (`server.py`)
 
-El núcleo expone 10 Herramientas, 1 Recurso y 1 Prompt utilizando el SDK `mcp.server.MCPServer`. Todo error atrapado en las herramientas debe devolverse como un string (ej. `return f"Error: {e}"`) y no colgar el servidor.
+El núcleo expone **22 Herramientas** (16 de manipulación/ejecución protegida + 4 de gobernanza y empaquetado FAIR + 1 inspección adversa para el crítico + 1 exportador Quarto Manuscript), **2 Recursos** (`info://mcp` y `fair://schema`) utilizando el SDK `mcp.server.MCPServer`. Todo error atrapado en las herramientas debe devolverse como un string (ej. `return f"Error: {e}"`) y no colgar el servidor.
 
 **Gestión de Estado (Lifespan):**
 *   Utilizar `@asynccontextmanager`. Inicializar `KernelManager()` vacío y ceder (yield) un `@dataclass AppState` con `workspace_root=None`.
 *   Al cerrar la sesión (finally), ejecutar `kernel.shutdown()`.
 
 **Captura Dinámica de Entorno (`ensure_workspace`):**
-*   Toda herramienta MCP invoca `await ensure_workspace(ctx, state)` en su primera línea.
-*   Esta función inyectable lee `ctx.session.list_roots()` (MCP v2) o hace fallback a variables de entorno / `os.getcwd()`.
-*   Una vez que obtiene el `workspace_root` absoluto del cliente (donde corre Antigravity), arranca el `KernelManager` asíncronamente con su directorio de trabajo (CWD) situado en `notebooks/` (idéntico a la ejecución nativa en VS Code), haciendo que las rutas relativas se resuelvan directamente sin necesidad de resolución dinámica en el código del notebook.
+*   Toda herramienta MCP invoca `await ensure_workspace(ctx, state, require_kernel=...)` (`require_kernel=False` para lectura, metadata o exportación sin ejecución de kernel).
+*   Esta función inyectable verifica capacidades (`ListRootsRequest` con timeout `2s`) y hace fallback a variables de entorno / `/proc` / `os.getcwd()`, rechazando directorios raíz del sistema o de instalación de plugins (`.antigravity`, `.claude/plugins`, `.cursor`, `.config/opencode`, `.codex`, `.gemini/extensions`).
+*   Una vez que obtiene el `workspace_root` absoluto del cliente, arranca el `KernelManager` asíncronamente cuando hace falta con su CWD situado en `notebooks/` (idéntico a la ejecución nativa en VS Code).
 
-**Validación Estricta de Parámetros:**
-*   Se aplica un parche (Monkey-Patch) a `mcp._tool_manager._tools` al final de `server.py` reconfigurando Pydantic con `ConfigDict(extra='forbid')`. Esto asegura que si un LLM envía un parámetro inválido o alucinado (ej. `notebook_name`), el servidor aborte y le retorne el Traceback para forzar su autocorrección, en vez de ignorarlo silenciosamente.
+**Tolerancia de Parámetros:**
+*   Se aplica un parche a `mcp._tool_manager._tools` al final de `server.py` envolviendo `arg_model` para tolerar campos extra (`extra='ignore'` / `additionalProperties: true`) y alias semánticos enviados por distintos clientes MCP.
 
-**Herramientas (Las 16 indispensables):**
+**Herramientas (22 indispensables):**
 Todas extraen el estado usando: `state = ctx.request_context.lifespan_context`.
-1.  `create_notebook(filename="analisis.ipynb")`: Sanitiza `filename` aislando solo su nombre base (previniendo path traversal), lo ancla obligatoriamente a la ruta `notebooks/{safe_filename}` y lo carga/crea. Todas las demás herramientas dependen de su ruta segura interna.
+1.  `create_notebook(filename="analisis.ipynb", template="blank", title=None, research_question=None, license=None)`: Sanitiza `filename` aislando solo su nombre base (previniendo path traversal), lo ancla obligatoriamente a la ruta `notebooks/{safe_filename}` y lo carga/crea, opcionalmente con plantilla FAIR (`fair_bolivia` o `imrad`).
 2.  `add_and_execute_cell(code)`: Añade celda al final, ejecuta, guarda salidas COMPLETAS (`cell.outputs = raw_outputs`) en archivo vía `nbformat.write`, y retorna el texto pasado por `sanitizer.py`.
 3.  `edit_and_execute_cell(cell_index, new_code)`: Reemplaza fuente en índice dado, borra viejos outputs, reejecuta, guarda y retorna output saneado.
 4.  `execute_cell(cell_index)`: Reejecuta la celda del índice dado sin alterar su código.
@@ -135,6 +136,13 @@ Todas extraen el estado usando: `state = ctx.request_context.lifespan_context`.
 14. `interrupt_kernel()`: Llama a `kernel.interrupt()` para abortar un proceso largo o colgado sin perder las variables previamente calculadas.
 15. `run_scratchpad_code(code)`: Ejecuta código en borrador y retorna el resultado saneado al LLM. No guarda absolutamente nada en el archivo `.ipynb`.
 16. `move_cell(source_index, target_index)`: Extrae (pop) y reinserta (insert) una celda para reorganizar la narrativa del análisis.
+17. `set_fair_metadata(...)`: Normaliza y persiste `notebook.metadata["fair"]` con identidad, pregunta, metodología, cobertura espacial/temporal, URIs SKOS y fuentes con procedencia.
+18. `audit_fair_notebook(output_format="markdown")`: Evalúa 14 criterios determinísticos FAIR (0–100 puntos en F/A/I/R) sobre el notebook activo.
+19. `export_fair_bundle(output_dir=None, data_files=None, input_files=None, output_files=None, resource_policies=None, falsification_report=None, include_env=True)`: Exporta paquete reproducible con `index.md` (OKF/ODKF v0.2), `datapackage.json`/`yaml` con SHA-256, `x-policy` y Table Schema, `execution_manifest.json` (`inputs -> ejecución -> outputs`), `ro-crate-metadata.json` (1.1), `CITATION.cff`, `log.md` y `environment.json`.
+20. `verify_reproducibility()`: Reinicia el kernel y re-ejecuta todas las celdas de código en orden `0..N-1` verificando ejecución limpia de arriba a abajo.
+21. `inspect_notebook_for_critic(notebook_path=None, include_code=True, include_outputs=True, max_output_chars=1200)`: Extrae metadatos FAIR, fuentes, celdas de código, secuencia `execution_count` y salidas numéricas truncadas en modo solo lectura para `scientific-critic-agent`.
+22. `export_quarto_manuscript(output_dir=None, journal="default", notebook_path=None, bundle_dir=None, embed_cells=None, bibliography=None, include_datamesh_ojs=True)`: Genera un proyecto Quarto (`_quarto.yml` `type: manuscript`, `index.qmd` con `{{< embed >}}`, `{ojs}` DataMesh opcional, `references.bib` y extensiones `arxiv|joss|plos|elsevier|springer`) con verificación SHA-256 contra `execution_manifest.json`.
 
-**Recurso de Información:**
-*   `@mcp.resource("info://mcp")`: Devuelve un texto plano estático explicando qué hace este servidor MCP (su utilidad para ejecutar código localmente y escudar visualmente las salidas gráficas para proteger la ventana de contexto del LLM).
+**Recursos de Información:**
+*   `@mcp.resource("info://mcp")`: Devuelve un texto plano estático explicando qué hace este servidor MCP (ejecución aislada, protección de contexto y flujo FAIR).
+*   `@mcp.resource("fair://schema")`: Devuelve el contrato JSON del esquema de metadata FAIR y los artefactos de paquete soportados.

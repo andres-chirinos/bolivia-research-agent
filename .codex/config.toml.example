@@ -1,0 +1,21 @@
+# Codex CLI MCP configuration example (.codex/config.toml)
+# Copy or run: sh scripts/setup.sh --target codex --workspace /path/to/your/project
+# Replace <REPO_ROOT> with the absolute path to your bolivia-research-agent checkout.
+
+[mcp_servers.data-shield-mcp]
+command = "sh"
+args = ["<REPO_ROOT>/plugin/scripts/run_data_shield_mcp.sh"]
+startup_timeout_sec = 45
+
+[mcp_servers.datamesh-mcp]
+command = "sh"
+args = ["<REPO_ROOT>/plugin/scripts/run_datamesh_mcp.sh"]
+startup_timeout_sec = 45
+
+[mcp_servers.datamesh-mcp.env]
+DATAMESH_CATALOGS = "https://datosbolivia.github.io/llms.txt"
+
+[mcp_servers.notebooklm-mcp]
+command = "sh"
+args = ["<REPO_ROOT>/plugin/scripts/run_notebooklm_mcp.sh"]
+startup_timeout_sec = 45

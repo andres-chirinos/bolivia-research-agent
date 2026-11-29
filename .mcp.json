@@ -1,0 +1,25 @@
+{
+  "mcpServers": {
+    "data-shield-mcp": {
+      "command": "sh",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/plugin/scripts/run_data_shield_mcp.sh"
+      ]
+    },
+    "datamesh-mcp": {
+      "command": "sh",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/plugin/scripts/run_datamesh_mcp.sh"
+      ],
+      "env": {
+        "DATAMESH_CATALOGS": "https://datosbolivia.github.io/llms.txt"
+      }
+    },
+    "notebooklm-mcp": {
+      "command": "sh",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/plugin/scripts/run_notebooklm_mcp.sh"
+      ]
+    }
+  }
+}

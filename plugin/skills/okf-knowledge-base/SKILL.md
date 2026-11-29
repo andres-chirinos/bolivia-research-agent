@@ -2,9 +2,8 @@
 name: okf-knowledge-base
 description: "Open Knowledge Format (OKF) v0.2 guidance. Use when creating, reading, reviewing, or maintaining an OKF bundle; responding to OpenKnowledge `okf` plugin warnings; or choosing types, provenance, links, indexes, or logs."
 compatibility: "Any agent host with the OpenKnowledge MCP server configured. The optional `okf` plugin provides continuous conformance feedback."
-# This skill may live inside an OKF bundle, so it carries the required type.
-type: Document
 metadata:
+  type: Document
   plugin: "okf"
   author: "Inkeep"
   repository: "https://github.com/inkeep/open-knowledge-skills"
@@ -56,3 +55,7 @@ The optional project plugin provides continuous portability feedback without blo
 - `log.md` remains authored, not generated.
 
 The plugin is off by default and each rule can be disabled. Its value is early warning when OpenKnowledge-native content would be misread by another OKF consumer.
+
+## ODKF v0.2 Extension (DataMesh & Datos Bolivia)
+
+For sovereign open-data bundles and FAIR research notebook exports in DataMesh (`datosbolivia.github.io`), also consult **[references/odkf-v02-bolivia.md](references/odkf-v02-bolivia.md)** covering `skos` semantic anchors, `contracts` (`datapackage`, `dcat`, `openapi`, `cwl`), `x-policy` governance (`allow_all`, `zero_microdata`, `deny`), SHA-256 `lineage`, and `datamesh` CLI/SDK validation commands.
